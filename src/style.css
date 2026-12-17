@@ -385,14 +385,16 @@ body,
 
 .race-pill.active,
 .hazard-pill.active,
-.mp-hazard-pill.active {
+.mp-hazard-pill.active,
+.lb-hazard-pill.active {
   border-color: rgba(250, 204, 21, 0.85);
   background: rgba(250, 204, 21, 0.2);
   color: #fef08a;
 }
 
 .hazard-pill,
-.mp-hazard-pill {
+.mp-hazard-pill,
+.lb-hazard-pill {
   padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -402,6 +404,10 @@ body,
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.lb-hazard-pills {
+  justify-content: center;
 }
 
 .mode-record {

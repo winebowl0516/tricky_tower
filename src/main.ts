@@ -13,9 +13,10 @@ import {
 } from './net/firebase';
 import {
   fetchLeaderboard,
-  getBoardId,
+  getBaseBoardId,
+  getBoardMeta,
   submitScore,
-  type BoardId,
+  type BaseBoardId,
   type LeaderboardEntry,
 } from './net/leaderboard';
 import { MultiplayerManager } from './net/MultiplayerManager';
@@ -134,6 +135,7 @@ const leaderboardPanel = getRequiredEl<HTMLElement>('leaderboard-panel');
 const lbStatus = getRequiredEl<HTMLElement>('lb-status');
 const lbList = getRequiredEl<HTMLUListElement>('lb-list');
 const lbTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-tab'));
+const lbHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-hazard-pill'));
 
 // 結算元素
 const resultPanel = getRequiredEl<HTMLElement>('result-panel');
@@ -195,7 +197,8 @@ let records = loadRecords();
 let activeRoundId = -1;
 let lastCountdownDisplay = '';
 let mpMenuOpenDuringMatch = false;
-let currentBoard: BoardId = 'race_15';
+let currentBoard: BaseBoardId = 'race_15';
+let currentBoardHazard: HazardLevel = 'normal';
 let currentAuthUid: string | null = null;
 let lastEndlessUploadAt = 0;
 
@@ -227,7 +230,7 @@ const engine = new TowerEngine(
           const now = Date.now();
           if (now - lastEndlessUploadAt > 2500) {
             lastEndlessUploadAt = now;
-            void submitScore('endless', heightMeters);
+            void submitScore('endless', cfg.hazardLevel, heightMeters);
           }
         } else if (cfg.mode === 'survival' && heightMeters > records.survivalBestMeters) {
           records.survivalBestMeters = heightMeters;
@@ -493,7 +496,7 @@ function showMenu(): void {
   needsIdleRedraw = true;
 }
 
-function showLeaderboard(initialBoard?: BoardId): void {
+function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel): void {
   screenState = 'leaderboard';
   clearMpError();
   hideAllOverlaySections();
@@ -502,48 +505,53 @@ function showLeaderboard(initialBoard?: BoardId): void {
   overlayBadge.textContent = '🏆 全球排行榜 · Top 20';
   overlayBadge.className = 'badge';
   overlayTitle.textContent = '排行榜';
-  overlaySubtitle.textContent = '使用 Google 登入即可將個人最佳成績上榜';
+  overlaySubtitle.textContent = '依模式與地圖干擾強度分別計算排名';
   overlayDesc.classList.add('hidden');
 
   leaderboardPanel.classList.remove('hidden');
   btnMpBackMenu.classList.remove('hidden');
 
-  currentBoard = initialBoard ?? getBoardId(selectedMode, selectedRaceTarget);
-  void loadLeaderboardBoard(currentBoard);
+  currentBoard = initialBoard ?? getBaseBoardId(selectedMode, selectedRaceTarget);
+  currentBoardHazard = initialHazard ?? selectedHazard;
+  void loadLeaderboardBoard(currentBoard, currentBoardHazard);
   needsIdleRedraw = true;
 }
 
-async function loadLeaderboardBoard(boardId: BoardId): Promise<void> {
+async function loadLeaderboardBoard(boardId: BaseBoardId, hazardLevel: HazardLevel): Promise<void> {
   currentBoard = boardId;
+  currentBoardHazard = hazardLevel;
   lbTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.board === boardId));
+  lbHazardPills.forEach((pill) =>
+    pill.classList.toggle('active', pill.dataset.lbHazard === hazardLevel)
+  );
   lbList.innerHTML = '';
   lbStatus.textContent = '載入排行榜中…';
   lbStatus.classList.remove('hidden');
 
   try {
-    const entries = await fetchLeaderboard(boardId, 20);
-    if (currentBoard !== boardId) return;
+    const entries = await fetchLeaderboard(boardId, hazardLevel, 20);
+    if (currentBoard !== boardId || currentBoardHazard !== hazardLevel) return;
 
     if (entries.length === 0) {
-      lbStatus.textContent = '目前還沒有紀錄，快來當第一位冠軍吧！';
+      lbStatus.textContent = `「${getBoardMeta(boardId).label} · ${getHazardLabel(hazardLevel)}」還沒有紀錄，快來當第一名！`;
       return;
     }
 
     lbStatus.classList.add('hidden');
     renderLeaderboardEntries(entries, boardId);
   } catch {
-    if (currentBoard !== boardId) return;
+    if (currentBoard !== boardId || currentBoardHazard !== hazardLevel) return;
     lbStatus.textContent = '讀取排行榜失敗，請稍後再試。';
   }
 }
 
-function formatBoardValue(boardId: BoardId, value: number): string {
+function formatBoardValue(boardId: BaseBoardId, value: number): string {
   if (boardId.startsWith('race_')) return formatTime(value);
   if (boardId === 'puzzle') return `${Math.round(value)} 塊`;
   return `${value.toFixed(1)}m`;
 }
 
-function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BoardId): void {
+function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoardId): void {
   lbList.innerHTML = '';
   entries.forEach((entry, idx) => {
     const li = document.createElement('li');
@@ -696,15 +704,19 @@ function toggleMpMatchMenu(): void {
 function getSubmittableScore(
   status: 'won' | 'lost',
   snap: TowerSnapshot
-): { boardId: BoardId; value: number } | null {
+): { boardId: BaseBoardId; hazardLevel: HazardLevel; value: number } | null {
   if (snap.mode === 'race' && status === 'won') {
-    return { boardId: getBoardId('race', snap.raceTargetMeters), value: snap.elapsedSeconds };
+    return {
+      boardId: getBaseBoardId('race', snap.raceTargetMeters),
+      hazardLevel: snap.hazardLevel,
+      value: snap.elapsedSeconds,
+    };
   }
   if (snap.mode === 'survival' && snap.bestHeightMeters > 0) {
-    return { boardId: 'survival', value: snap.bestHeightMeters };
+    return { boardId: 'survival', hazardLevel: snap.hazardLevel, value: snap.bestHeightMeters };
   }
   if (snap.mode === 'puzzle' && snap.puzzleScore > 0) {
-    return { boardId: 'puzzle', value: snap.puzzleScore };
+    return { boardId: 'puzzle', hazardLevel: snap.hazardLevel, value: snap.puzzleScore };
   }
   return null;
 }
@@ -716,7 +728,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   if (mp.isInRoom()) {
     mp.publishSnapshot(snap, true);
     if (scorePayload) {
-      void submitScore(scorePayload.boardId, scorePayload.value);
+      void submitScore(scorePayload.boardId, scorePayload.hazardLevel, scorePayload.value);
     }
     if (status === 'won') {
       void mp.claimVictory();
@@ -783,16 +795,19 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
 
   if (scorePayload) {
-    void submitScore(scorePayload.boardId, scorePayload.value).then((res) => {
-      if (screenState !== 'result') return;
-      if (res.status === 'uploaded') {
-        resultLbNote.textContent = '🌐 已同步更新全球排行榜！';
-        resultLbNote.classList.remove('hidden');
-      } else if (res.status === 'guest') {
-        resultLbNote.textContent = '登入 Google 即可將成績登上全球排行榜';
-        resultLbNote.classList.remove('hidden');
+    void submitScore(scorePayload.boardId, scorePayload.hazardLevel, scorePayload.value).then(
+      (res) => {
+        if (screenState !== 'result') return;
+        const boardLabel = `${getBoardMeta(scorePayload.boardId).label} · ${getHazardLabel(scorePayload.hazardLevel)}`;
+        if (res.status === 'uploaded') {
+          resultLbNote.textContent = `🌐 已更新「${boardLabel}」全球榜！`;
+          resultLbNote.classList.remove('hidden');
+        } else if (res.status === 'guest') {
+          resultLbNote.textContent = '登入 Google 即可將成績登上全球排行榜';
+          resultLbNote.classList.remove('hidden');
+        }
       }
-    });
+    );
   }
 
   if (status === 'won') {
@@ -1310,9 +1325,17 @@ btnMpBackMenu.addEventListener('click', () => showMenu());
 
 lbTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
-    const boardId = tab.dataset.board as BoardId | undefined;
+    const boardId = tab.dataset.board as BaseBoardId | undefined;
     if (!boardId || boardId === currentBoard) return;
-    void loadLeaderboardBoard(boardId);
+    void loadLeaderboardBoard(boardId, currentBoardHazard);
+  });
+});
+
+lbHazardPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const level = pill.dataset.lbHazard as HazardLevel | undefined;
+    if (!level || level === currentBoardHazard) return;
+    void loadLeaderboardBoard(currentBoard, level);
   });
 });
 
@@ -1364,7 +1387,7 @@ onAuthChange((user) => {
     authUser.classList.add('hidden');
   }
   if (screenState === 'leaderboard') {
-    void loadLeaderboardBoard(currentBoard);
+    void loadLeaderboardBoard(currentBoard, currentBoardHazard);
   }
 });
 

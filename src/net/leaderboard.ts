@@ -1,8 +1,8 @@
 import { get, limitToFirst, limitToLast, orderByChild, query, ref, set } from 'firebase/database';
-import type { GameMode } from '../core/types';
+import type { GameMode, HazardLevel } from '../core/types';
 import { auth, db, isGoogleUser } from './firebase';
 
-export type BoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle' | 'endless';
+export type BaseBoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle' | 'endless';
 
 export interface LeaderboardEntry {
   uid: string;
@@ -13,7 +13,7 @@ export interface LeaderboardEntry {
 }
 
 export interface BoardMeta {
-  id: BoardId;
+  id: BaseBoardId;
   label: string;
   /** 競速模式秒數越少越好；其餘模式越高越好 */
   lowerIsBetter: boolean;
@@ -28,7 +28,7 @@ export const BOARDS: readonly BoardMeta[] = [
   { id: 'endless', label: '♾️ 無盡', lowerIsBetter: false },
 ];
 
-export function getBoardId(mode: GameMode, raceTargetMeters: number): BoardId {
+export function getBaseBoardId(mode: GameMode, raceTargetMeters: number): BaseBoardId {
   if (mode === 'race') {
     if (raceTargetMeters === 25) return 'race_25';
     if (raceTargetMeters === 40) return 'race_40';
@@ -39,8 +39,17 @@ export function getBoardId(mode: GameMode, raceTargetMeters: number): BoardId {
   return 'endless';
 }
 
-export function getBoardMeta(boardId: BoardId): BoardMeta {
-  return BOARDS.find((b) => b.id === boardId) ?? BOARDS[0];
+export function getBoardMeta(baseId: BaseBoardId): BoardMeta {
+  return BOARDS.find((b) => b.id === baseId) ?? BOARDS[0];
+}
+
+/**
+ * 組合 Firebase Realtime Database 中的榜單 key。
+ * 無干擾（off）沿用原始 baseId，相容先前已寫入的紀錄；
+ * 標準／狂暴則分別為 `${baseId}_normal` 與 `${baseId}_chaos`。
+ */
+export function getBoardKey(baseId: BaseBoardId, hazardLevel: HazardLevel): string {
+  return hazardLevel === 'off' ? baseId : `${baseId}_${hazardLevel}`;
 }
 
 export type SubmitScoreResult =
@@ -50,9 +59,13 @@ export type SubmitScoreResult =
   | { status: 'error' };
 
 /**
- * 將成績上傳至全球排行榜（僅限 Google 登入使用者，且只有在刷新個人雲端紀錄時才寫入）。
+ * 將成績上傳至對應「模式 × 干擾強度」的全球排行榜（僅限 Google 登入使用者，且刷新個人雲端紀錄時才寫入）。
  */
-export async function submitScore(boardId: BoardId, rawValue: number): Promise<SubmitScoreResult> {
+export async function submitScore(
+  baseId: BaseBoardId,
+  hazardLevel: HazardLevel,
+  rawValue: number
+): Promise<SubmitScoreResult> {
   const user = auth.currentUser;
   if (!isGoogleUser(user)) {
     return { status: 'guest' };
@@ -61,9 +74,10 @@ export async function submitScore(boardId: BoardId, rawValue: number): Promise<S
     return { status: 'not_better' };
   }
 
-  const meta = getBoardMeta(boardId);
-  const value = boardId === 'puzzle' ? Math.round(rawValue) : Math.round(rawValue * 100) / 100;
-  const entryRef = ref(db, `leaderboards/${boardId}/${user.uid}`);
+  const meta = getBoardMeta(baseId);
+  const boardKey = getBoardKey(baseId, hazardLevel);
+  const value = baseId === 'puzzle' ? Math.round(rawValue) : Math.round(rawValue * 100) / 100;
+  const entryRef = ref(db, `leaderboards/${boardKey}/${user.uid}`);
 
   try {
     const snap = await get(entryRef);
@@ -92,10 +106,15 @@ export async function submitScore(boardId: BoardId, rawValue: number): Promise<S
   }
 }
 
-/** 讀取指定排行榜前 N 名（已依規則排序完成） */
-export async function fetchLeaderboard(boardId: BoardId, limit = 20): Promise<LeaderboardEntry[]> {
-  const meta = getBoardMeta(boardId);
-  const boardRef = ref(db, `leaderboards/${boardId}`);
+/** 讀取指定「模式 × 干擾強度」排行榜前 N 名（已依規則排序完成） */
+export async function fetchLeaderboard(
+  baseId: BaseBoardId,
+  hazardLevel: HazardLevel,
+  limit = 20
+): Promise<LeaderboardEntry[]> {
+  const meta = getBoardMeta(baseId);
+  const boardKey = getBoardKey(baseId, hazardLevel);
+  const boardRef = ref(db, `leaderboards/${boardKey}`);
   const q = query(
     boardRef,
     orderByChild('value'),
