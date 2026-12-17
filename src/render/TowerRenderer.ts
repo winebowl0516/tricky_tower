@@ -236,9 +236,12 @@ export class TowerRenderer {
       );
     }
 
-    // 10. 閃電干擾（世界空間：預警光柱與鋸齒閃電）
+    // 10. 世界空間地圖干擾（閃電預警／劈落、以及精準遮住第 2~4 層的局部濃霧）
     if (!isCompact && snapshot.hazard.kind === 'lightning' && snapshot.hazard.phase !== 'none') {
       this.drawLightningWorld(ctx, snapshot, snapshot.cameraTargetY);
+    }
+    if (!isCompact && snapshot.hazard.kind === 'fog' && snapshot.hazard.phase === 'active') {
+      this.drawFogWorld(ctx, snapshot, effectiveLowFx);
     }
 
     // 11. 粒子特效
@@ -853,7 +856,66 @@ export class TowerRenderer {
     ctx.restore();
   }
 
-  /** 螢幕空間：陣風流線、濃霧霧帶與閃電白閃 */
+  /** 世界空間：精準遮住塔頂往下第 2、3、4 層的完全不透明局部濃霧（第 1 層與第 5 層以下保持可見） */
+  private drawFogWorld(
+    ctx: CanvasRenderingContext2D,
+    snapshot: TowerSnapshot,
+    lowFx: boolean
+  ): void {
+    const h = snapshot.hazard;
+    const fadeIn = Math.min(1, h.progress / 0.12);
+    const fadeOut = Math.min(1, (1 - h.progress) / 0.14);
+    const alpha = Math.min(fadeIn, fadeOut);
+    if (alpha <= 0.02) return;
+
+    // 以最上層為第 1 層（highestStableY ~ +1 格），霧帶覆蓋第 2、3、4 層（+1 ~ +4 格）
+    const topY = snapshot.highestStableY + BLOCK_SIZE * 0.95;
+    const botY = snapshot.highestStableY + BLOCK_SIZE * 4.05;
+    const bandH = botY - topY;
+    const leftX = -PLATFORM_HALF_WIDTH - BLOCK_SIZE * 4.2;
+    const rightX = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.2;
+    const bandW = rightX - leftX;
+
+    ctx.save();
+
+    // 1. 中央 100% 完全不透明的局部矩形霧帶（左右兩端稍微柔化）
+    const gradX = ctx.createLinearGradient(leftX, 0, rightX, 0);
+    gradX.addColorStop(0, 'rgba(220, 228, 238, 0)');
+    gradX.addColorStop(0.14, `rgba(220, 228, 238, ${alpha})`);
+    gradX.addColorStop(0.86, `rgba(220, 228, 238, ${alpha})`);
+    gradX.addColorStop(1, 'rgba(220, 228, 238, 0)');
+    ctx.fillStyle = gradX;
+    roundRect(ctx, leftX, topY, bandW, bandH, 28);
+    ctx.fill();
+
+    // 2. 上下邊緣與內部的緩慢飄動厚雲團，讓局部濃霧更自然且完全看不到後方方塊
+    if (!lowFx) {
+      const innerLeft = leftX + bandW * 0.1;
+      const innerW = bandW * 0.8;
+      const cols = 7;
+      for (let i = 0; i < cols; i++) {
+        const baseT = i / (cols - 1);
+        const drift = Math.sin(this.elapsed * 0.7 + i * 1.9) * 18;
+        const cx = innerLeft + baseT * innerW + drift;
+        const rTop = 30 + (i % 3) * 9;
+        const rBot = 32 + ((i + 1) % 3) * 9;
+
+        ctx.fillStyle = `rgba(232, 238, 245, ${alpha * 0.96})`;
+        ctx.beginPath();
+        ctx.arc(cx, topY + 6 + Math.sin(i * 2.1 + this.elapsed) * 4, rTop, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(203, 213, 225, ${alpha * 0.96})`;
+        ctx.beginPath();
+        ctx.arc(cx - drift * 0.5, botY - 6 + Math.cos(i * 1.7 + this.elapsed) * 4, rBot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /** 螢幕空間：陣風流線與閃電白閃 */
   private drawHazardScreenEffects(
     ctx: CanvasRenderingContext2D,
     snapshot: TowerSnapshot,
@@ -893,41 +955,6 @@ export class TowerRenderer {
         ctx.stroke();
       }
       ctx.restore();
-    }
-
-    // 濃霧遮罩（快速湧入後達到 100% 完全不透明，吞沒整個高塔與底座，僅保留頂部空中操作區）
-    if (h.kind === 'fog' && h.phase === 'active') {
-      const fadeIn = Math.min(1, h.progress / 0.12);
-      const fadeOut = Math.min(1, (1 - h.progress) / 0.14);
-      const alpha = Math.min(fadeIn, fadeOut);
-      if (alpha > 0.02) {
-        const edgeTop = this.height * 0.34;
-        const solidTop = this.height * 0.48;
-        const grad = ctx.createLinearGradient(0, edgeTop, 0, this.height);
-        grad.addColorStop(0, 'rgba(226, 232, 240, 0)');
-        grad.addColorStop(
-          (solidTop - edgeTop) / Math.max(1, this.height - edgeTop),
-          `rgba(218, 226, 236, ${alpha})`
-        );
-        grad.addColorStop(1, `rgba(195, 206, 220, ${alpha})`);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, edgeTop, this.width, this.height - edgeTop);
-
-        // 霧頂幾團緩慢飄動的厚重雲團，讓遮蔽邊界更自然有層次
-        if (!lowFx) {
-          ctx.fillStyle = `rgba(226, 232, 240, ${alpha * 0.92})`;
-          const puffCount = 8;
-          for (let i = 0; i < puffCount; i++) {
-            const span = this.width + 260;
-            const px = ((i * 210 + this.elapsed * (18 + (i % 3) * 8)) % span) - 130;
-            const py = solidTop + Math.sin(i * 2.3 + this.elapsed * 0.8) * 14;
-            const r = 75 + (i % 3) * 28;
-            ctx.beginPath();
-            ctx.arc(px, py, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
     }
   }
 
