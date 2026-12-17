@@ -895,21 +895,38 @@ export class TowerRenderer {
       ctx.restore();
     }
 
-    // 濃霧遮罩（平滑淡入淡出，遮在畫面中下段高塔處，保留頂部空中方塊可見）
+    // 濃霧遮罩（快速湧入後達到 100% 完全不透明，吞沒整個高塔與底座，僅保留頂部空中操作區）
     if (h.kind === 'fog' && h.phase === 'active') {
-      const fadeIn = Math.min(1, h.progress / 0.16);
-      const fadeOut = Math.min(1, (1 - h.progress) / 0.2);
-      const alpha = Math.min(fadeIn, fadeOut) * 0.78;
+      const fadeIn = Math.min(1, h.progress / 0.12);
+      const fadeOut = Math.min(1, (1 - h.progress) / 0.14);
+      const alpha = Math.min(fadeIn, fadeOut);
       if (alpha > 0.02) {
-        const top = this.height * 0.36;
-        const bot = this.height * 0.88;
-        const grad = ctx.createLinearGradient(0, top, 0, bot);
+        const edgeTop = this.height * 0.34;
+        const solidTop = this.height * 0.48;
+        const grad = ctx.createLinearGradient(0, edgeTop, 0, this.height);
         grad.addColorStop(0, 'rgba(226, 232, 240, 0)');
-        grad.addColorStop(0.28, `rgba(226, 232, 240, ${alpha})`);
-        grad.addColorStop(0.75, `rgba(203, 213, 225, ${alpha})`);
-        grad.addColorStop(1, 'rgba(203, 213, 225, 0)');
+        grad.addColorStop(
+          (solidTop - edgeTop) / Math.max(1, this.height - edgeTop),
+          `rgba(218, 226, 236, ${alpha})`
+        );
+        grad.addColorStop(1, `rgba(195, 206, 220, ${alpha})`);
         ctx.fillStyle = grad;
-        ctx.fillRect(0, top, this.width, bot - top);
+        ctx.fillRect(0, edgeTop, this.width, this.height - edgeTop);
+
+        // 霧頂幾團緩慢飄動的厚重雲團，讓遮蔽邊界更自然有層次
+        if (!lowFx) {
+          ctx.fillStyle = `rgba(226, 232, 240, ${alpha * 0.92})`;
+          const puffCount = 8;
+          for (let i = 0; i < puffCount; i++) {
+            const span = this.width + 260;
+            const px = ((i * 210 + this.elapsed * (18 + (i % 3) * 8)) % span) - 130;
+            const py = solidTop + Math.sin(i * 2.3 + this.elapsed * 0.8) * 14;
+            const r = 75 + (i % 3) * 28;
+            ctx.beginPath();
+            ctx.arc(px, py, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
     }
   }

@@ -83,11 +83,11 @@ export const HAZARDS = {
   },
   durations: {
     windWarning: 1.6,
-    windActive: 4.6,
+    windActive: 8.0,
     lightningWarning: 2.1,
     lightningActive: 0.55,
     fogWarning: 1.2,
-    fogActive: 5.5,
+    fogActive: 9.5,
   },
 } as const;
 
