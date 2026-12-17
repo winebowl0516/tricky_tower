@@ -4,6 +4,7 @@
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private enabled = true;
   private lastVoiceIndex = -1;
 
@@ -22,11 +23,27 @@ export class SoundEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      // 主音量匯流排 + 動態壓縮限幅器，確保音效響亮飽滿又不破音
+      const gain = this.ctx.createGain();
+      gain.gain.value = 1.65;
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 8;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.12;
+      gain.connect(comp);
+      comp.connect(this.ctx.destination);
+      this.masterGain = gain;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private out(ctx: AudioContext): AudioNode {
+    return this.masterGain ?? ctx.destination;
   }
 
   playMove(): void {
@@ -67,31 +84,33 @@ export class SoundEngine {
       Array<{ delay: number; f0: number; f1: number; dur: number; formant: number; vol: number }>
     > = [
       // 0: 「Hup!」輕快上揚
-      [{ delay: 0, f0: 420, f1: 720, dur: 0.105, formant: 1150, vol: 0.42 }],
+      [{ delay: 0, f0: 420, f1: 720, dur: 0.13, formant: 1150, vol: 0.68 }],
       // 1: 「Bo-pi!」可愛雙音
       [
-        { delay: 0, f0: 360, f1: 440, dur: 0.065, formant: 880, vol: 0.38 },
-        { delay: 0.066, f0: 540, f1: 780, dur: 0.095, formant: 1650, vol: 0.42 },
+        { delay: 0, f0: 360, f1: 440, dur: 0.08, formant: 880, vol: 0.62 },
+        { delay: 0.078, f0: 540, f1: 780, dur: 0.12, formant: 1650, vol: 0.68 },
       ],
       // 2: 「Mii~」軟萌微高音
-      [{ delay: 0, f0: 520, f1: 680, dur: 0.125, formant: 1900, vol: 0.38 }],
+      [{ delay: 0, f0: 520, f1: 680, dur: 0.15, formant: 1900, vol: 0.62 }],
       // 3: 「Pop!」圓潤彈跳
-      [{ delay: 0, f0: 340, f1: 620, dur: 0.085, formant: 950, vol: 0.42 }],
+      [{ delay: 0, f0: 340, f1: 620, dur: 0.105, formant: 950, vol: 0.68 }],
       // 4: 「E-ya!」元氣感
       [
-        { delay: 0, f0: 460, f1: 520, dur: 0.06, formant: 1500, vol: 0.36 },
-        { delay: 0.062, f0: 600, f1: 490, dur: 0.105, formant: 1250, vol: 0.42 },
+        { delay: 0, f0: 460, f1: 520, dur: 0.075, formant: 1500, vol: 0.6 },
+        { delay: 0.074, f0: 600, f1: 490, dur: 0.13, formant: 1250, vol: 0.68 },
       ],
       // 5: 「Doo-la!」俏皮小跳躍
       [
-        { delay: 0, f0: 390, f1: 460, dur: 0.062, formant: 780, vol: 0.38 },
-        { delay: 0.064, f0: 490, f1: 690, dur: 0.1, formant: 1380, vol: 0.42 },
+        { delay: 0, f0: 390, f1: 460, dur: 0.078, formant: 780, vol: 0.62 },
+        { delay: 0.076, f0: 490, f1: 690, dur: 0.125, formant: 1380, vol: 0.68 },
       ],
     ];
 
+    const dest = this.out(ctx);
     const pattern = syllables[idx];
     for (const s of pattern) {
       const t0 = now + s.delay;
+      const sustainEnd = t0 + s.dur * 0.6;
       const osc = ctx.createOscillator();
       const bodyOsc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
@@ -102,29 +121,33 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(s.f0 * pitchBoost, t0);
       osc.frequency.exponentialRampToValueAtTime(s.f1 * pitchBoost, t0 + s.dur);
 
-      // 帶通共振峰濾波讓鋸齒波聽起來像軟萌的小人聲（適中 Q 值保持音量飽滿）
-      filter.type = 'bandpass';
+      // 使用 peaking 共振峰增益（+10dB）取代 bandpass，保留完整響度同時維持可愛人聲質感
+      filter.type = 'peaking';
       filter.frequency.setValueAtTime(s.formant, t0);
-      filter.Q.setValueAtTime(2.0, t0);
+      filter.Q.setValueAtTime(2.5, t0);
+      filter.gain.setValueAtTime(10, t0);
 
+      // 先維持高音量到 60% 時長再柔和收尾，大幅提升人耳聽到的清晰度
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(s.vol, t0 + 0.014);
+      gain.gain.linearRampToValueAtTime(s.vol * 0.45, t0 + 0.01);
+      gain.gain.setValueAtTime(s.vol * 0.45, sustainEnd);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + s.dur);
 
-      // 疊一層圓潤的三角波基頻，讓可愛語音更清晰響亮
+      // 疊一層響亮圓潤的三角波基頻
       bodyOsc.type = 'triangle';
       bodyOsc.frequency.setValueAtTime(s.f0 * pitchBoost, t0);
       bodyOsc.frequency.exponentialRampToValueAtTime(s.f1 * pitchBoost, t0 + s.dur);
       bodyGain.gain.setValueAtTime(0.0001, t0);
-      bodyGain.gain.linearRampToValueAtTime(s.vol * 0.42, t0 + 0.014);
+      bodyGain.gain.linearRampToValueAtTime(s.vol * 0.72, t0 + 0.01);
+      bodyGain.gain.setValueAtTime(s.vol * 0.72, sustainEnd);
       bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + s.dur);
 
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
 
       bodyOsc.connect(bodyGain);
-      bodyGain.connect(ctx.destination);
+      bodyGain.connect(dest);
 
       osc.start(t0);
       osc.stop(t0 + s.dur + 0.02);
@@ -153,7 +176,7 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.06, now + i * 0.06 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.06 + 0.18);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.out(ctx));
       osc.start(now + i * 0.06);
       osc.stop(now + i * 0.06 + 0.2);
     });
@@ -180,7 +203,7 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.out(ctx));
       osc.start(t);
       osc.stop(t + 0.36);
     });
@@ -201,7 +224,7 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.055, t + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.out(ctx));
       osc.start(t);
       osc.stop(t + 0.3);
     });
@@ -226,7 +249,7 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.04, now + offset + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.08);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.out(ctx));
       osc.start(now + offset);
       osc.stop(now + offset + 0.09);
     });
@@ -257,7 +280,7 @@ export class SoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.out(ctx));
     noise.start();
   }
 
@@ -287,7 +310,7 @@ export class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.out(ctx));
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
