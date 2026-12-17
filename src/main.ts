@@ -202,7 +202,6 @@ let mpMenuOpenDuringMatch = false;
 let currentBoard: BaseBoardId = 'race_15';
 let currentBoardHazard: HazardLevel = 'normal';
 let currentAuthUid: string | null = null;
-let lastEndlessUploadAt = 0;
 
 const mp = new MultiplayerManager({
   onRoomUpdate: (room) => handleRoomUpdate(room),
@@ -229,11 +228,6 @@ const engine = new TowerEngine(
           records.endlessBestMeters = heightMeters;
           brokeRecordThisRound = true;
           saveRecords(records);
-          const now = Date.now();
-          if (now - lastEndlessUploadAt > 2500) {
-            lastEndlessUploadAt = now;
-            void submitScore('endless', cfg.hazardLevel, heightMeters);
-          }
         } else if (cfg.mode === 'survival' && heightMeters > records.survivalBestMeters) {
           records.survivalBestMeters = heightMeters;
           brokeRecordThisRound = true;
@@ -514,7 +508,7 @@ function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel
   leaderboardPanel.classList.remove('hidden');
   btnMpBackMenu.classList.remove('hidden');
 
-  currentBoard = initialBoard ?? getBaseBoardId(selectedMode, selectedRaceTarget);
+  currentBoard = initialBoard ?? getBaseBoardId(selectedMode, selectedRaceTarget) ?? 'race_15';
   currentBoardHazard = initialHazard ?? selectedHazard;
   void loadLeaderboardBoard(currentBoard, currentBoardHazard);
   needsIdleRedraw = true;
@@ -722,7 +716,7 @@ function getSubmittableScore(
 ): { boardId: BaseBoardId; hazardLevel: HazardLevel; value: number } | null {
   if (snap.mode === 'race' && status === 'won') {
     return {
-      boardId: getBaseBoardId('race', snap.raceTargetMeters),
+      boardId: getBaseBoardId('race', snap.raceTargetMeters) ?? 'race_15',
       hazardLevel: snap.hazardLevel,
       value: snap.elapsedSeconds,
     };

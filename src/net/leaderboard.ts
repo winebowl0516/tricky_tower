@@ -2,7 +2,7 @@ import { get, limitToFirst, limitToLast, orderByChild, query, ref, set } from 'f
 import type { GameMode, HazardLevel } from '../core/types';
 import { auth, db, isGoogleUser } from './firebase';
 
-export type BaseBoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle' | 'endless';
+export type BaseBoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle';
 
 export interface LeaderboardEntry {
   uid: string;
@@ -25,10 +25,9 @@ export const BOARDS: readonly BoardMeta[] = [
   { id: 'race_40', label: '🏁 40m', lowerIsBetter: true },
   { id: 'survival', label: '❤️ 生存', lowerIsBetter: false },
   { id: 'puzzle', label: '🧩 益智', lowerIsBetter: false },
-  { id: 'endless', label: '♾️ 無盡', lowerIsBetter: false },
 ];
 
-export function getBaseBoardId(mode: GameMode, raceTargetMeters: number): BaseBoardId {
+export function getBaseBoardId(mode: GameMode, raceTargetMeters: number): BaseBoardId | null {
   if (mode === 'race') {
     if (raceTargetMeters === 25) return 'race_25';
     if (raceTargetMeters === 40) return 'race_40';
@@ -36,7 +35,7 @@ export function getBaseBoardId(mode: GameMode, raceTargetMeters: number): BaseBo
   }
   if (mode === 'survival') return 'survival';
   if (mode === 'puzzle') return 'puzzle';
-  return 'endless';
+  return null;
 }
 
 export function getBoardMeta(baseId: BaseBoardId): BoardMeta {
