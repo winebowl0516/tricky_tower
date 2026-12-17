@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Tricky Tower｜奇巧高塔</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 遊戲主畫布 -->
+      <canvas id="game-canvas" aria-label="Tricky Tower 遊戲畫布"></canvas>
+
+      <!-- 頂部狀態列 -->
+      <header class="hud-top">
+        <div class="stat-group">
+          <div class="stat-card stat-primary">
+            <span class="stat-label">目前高度</span>
+            <span class="stat-value"><strong id="hud-height">0.0</strong><small>m</small></span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">最高紀錄</span>
+            <span class="stat-value"><strong id="hud-best">0.0</strong><small>m</small></span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">已放方塊</span>
+            <span class="stat-value"><strong id="hud-placed">0</strong></span>
+          </div>
+          <div class="stat-card stat-warn">
+            <span class="stat-label">掉落失誤</span>
+            <span class="stat-value"><strong id="hud-dropped">0</strong></span>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="next-box" title="下一個方塊">
+            <span class="next-label">下一個</span>
+            <canvas id="next-canvas" width="96" height="72"></canvas>
+          </div>
+
+          <div class="tool-buttons">
+            <button id="btn-sound" class="icon-btn" type="button" title="切換音效" aria-label="切換音效">
+              🔊
+            </button>
+            <button id="btn-guides" class="icon-btn active" type="button" title="切換輔助線" aria-label="切換輔助線">
+              📐
+            </button>
+            <button id="btn-pause" class="icon-btn" type="button" title="暫停 (P)" aria-label="暫停">
+              ⏸️
+            </button>
+            <button id="btn-restart" class="icon-btn" type="button" title="重新開始 (R)" aria-label="重新開始">
+              🔄
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 左下角輕量操作提示與種子資訊 -->
+      <aside class="hud-bottom-left">
+        <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序（供未來聯機同步使用）">
+          <span>種子</span>
+          <code id="hud-seed">------</code>
+        </div>
+        <div class="controls-hint">
+          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 半格移動</span>
+          <span><kbd>↑</kbd><kbd>W</kbd> / <kbd>Z</kbd><kbd>Q</kbd> 旋轉</span>
+          <span><kbd>↓</kbd><kbd>S</kbd> 加速</span>
+          <span><kbd>Space</kbd> 急墜</span>
+          <span><kbd>R</kbd> 重來</span>
+        </div>
+      </aside>
+
+      <!-- 暫停／開始覆蓋層 -->
+      <div id="overlay" class="overlay">
+        <div class="overlay-card">
+          <div class="badge">單人練習版 · Phase 1</div>
+          <h1 class="title">TRICKY TOWER</h1>
+          <p class="subtitle">物理疊高塔 · 奇巧高塔</p>
+          <p id="overlay-desc" class="desc">
+            疊起你的魔法石塔！方塊落地後會交由真實物理引擎接管，小心重心偏移，越蓋越高就能看見黃昏與星空。
+          </p>
+
+          <div class="overlay-actions">
+            <button id="btn-start" class="btn btn-primary" type="button">開始蓋塔</button>
+            <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
+            <button
+              id="btn-multiplayer"
+              class="btn btn-disabled"
+              type="button"
+              disabled
+              title="第二階段將串接 Firebase Realtime Database / Firestore 實現線上對戰"
+            >
+              多人聯機（第二階段 · Firebase）
+            </button>
+          </div>
+
+          <div class="overlay-seed-row">
+            <label for="input-seed">方塊種子（選填）</label>
+            <input id="input-seed" type="text" maxlength="16" placeholder="留空則隨機產生" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 行動裝置觸控操作列（窄螢幕自動顯示） -->
+      <nav class="touch-controls" aria-label="觸控操作">
+        <div class="touch-group">
+          <button class="touch-btn" data-action="left" type="button" aria-label="往左">◀</button>
+          <button class="touch-btn" data-action="down" type="button" aria-label="加速下降">▼</button>
+          <button class="touch-btn" data-action="right" type="button" aria-label="往右">▶</button>
+        </div>
+        <div class="touch-group">
+          <button class="touch-btn" data-action="rotateCCW" type="button" aria-label="逆時針旋轉">↺</button>
+          <button class="touch-btn" data-action="rotateCW" type="button" aria-label="順時針旋轉">↻</button>
+          <button class="touch-btn touch-drop" data-action="hardDrop" type="button" aria-label="急墜">⤓</button>
+        </div>
+      </nav>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

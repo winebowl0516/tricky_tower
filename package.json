@@ -1,0 +1,21 @@
+{
+  "name": "tricky-tower",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "物理疊高塔網頁遊戲（靈感源自 Tricky Towers），支援單人練習並預留 Firebase 聯機架構。",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "matter-js": "^0.20.0"
+  },
+  "devDependencies": {
+    "@types/matter-js": "^0.19.6",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

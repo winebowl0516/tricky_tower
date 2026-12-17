@@ -1,0 +1,67 @@
+/** 經典七種四格方塊類型 */
+export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L';
+
+/** 相對於質心的方格座標（單位：格） */
+export interface GridCell {
+  x: number;
+  y: number;
+}
+
+/**
+ * 單一方塊的可序列化狀態快照。
+ * 設計為精簡結構，方便未來第二階段直接透過 Firebase 同步給對手端渲染。
+ */
+export interface PieceSnapshot {
+  id: number;
+  kind: PieceKind;
+  x: number;
+  y: number;
+  angle: number;
+  /** 是否已大致穩定（計入有效高度） */
+  stable: boolean;
+}
+
+/** 正在空中受玩家操控的方塊快照 */
+export interface ActivePieceSnapshot {
+  id: number;
+  kind: PieceKind;
+  x: number;
+  y: number;
+  targetX: number;
+  angle: number;
+  rotationSteps: number;
+  isHardDropping: boolean;
+  /** 預計最先碰到的下方 Y 座標（用於繪製落點輔助線，null 表示下方無阻擋） */
+  projectedLandingY: number | null;
+}
+
+/** 整座塔的唯讀狀態快照（渲染器與未來 Firebase 同步皆使用此格式） */
+export interface TowerSnapshot {
+  seed: string;
+  stacked: PieceSnapshot[];
+  active: ActivePieceSnapshot | null;
+  nextKind: PieceKind;
+  /** 目前穩定最高高度（公尺） */
+  heightMeters: number;
+  /** 本局曾經達到的最高穩定高度（公尺） */
+  bestHeightMeters: number;
+  /** 穩定最高點的 Y 座標（世界座標，往上為負；0 代表底座頂面） */
+  highestStableY: number;
+  /** 建議攝影機對準的 Y 座標（世界座標） */
+  cameraTargetY: number;
+  /** 已放下方塊數 */
+  placedCount: number;
+  /** 掉落失誤次數 */
+  droppedCount: number;
+  /** 整個已堆疊塔的質心 X 座標（用於輔助顯示重心偏移） */
+  towerCenterOfMassX: number | null;
+}
+
+/** 引擎向外發出的事件，用來驅動音效、粒子與畫面震動 */
+export interface TowerEvents {
+  onMove?: () => void;
+  onRotate?: () => void;
+  onLand?: (info: { x: number; y: number; kind: PieceKind; hard: boolean }) => void;
+  onDrop?: (info: { x: number; kind: PieceKind }) => void;
+  onNewBest?: (heightMeters: number) => void;
+}

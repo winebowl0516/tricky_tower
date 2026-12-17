@@ -1,0 +1,695 @@
+import {
+  BLOCK_SIZE,
+  HALF_BLOCK,
+  PIECE_PALETTES,
+  PIXELS_PER_METER,
+  PLATFORM_HALF_WIDTH,
+  PLATFORM_HEIGHT,
+  PLATFORM_WIDTH,
+} from '../core/constants';
+import { getPieceLocalBounds, PIECE_CELLS } from '../core/pieces';
+import type { PieceKind, TowerSnapshot } from '../core/types';
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface Cloud {
+  x: number;
+  y: number;
+  scale: number;
+  speed: number;
+  opacity: number;
+}
+
+interface Star {
+  xRatio: number;
+  yRatio: number;
+  size: number;
+  phase: number;
+}
+
+export interface RenderOptions {
+  showGuides: boolean;
+}
+
+/**
+ * 高解析度 Canvas 2D 渲染器。
+ * 僅依賴唯讀的 TowerSnapshot，不直接存取 Matter.js，方便未來並排渲染遠端玩家的塔。
+ */
+export class TowerRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly particles: Particle[] = [];
+  private readonly clouds: Cloud[];
+  private readonly stars: Star[];
+
+  private width = 800;
+  private height = 600;
+  private dpr = 1;
+  private elapsed = 0;
+  private shakeIntensity = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('無法取得 2D Canvas 繪圖環境');
+    }
+    this.ctx = ctx;
+
+    // 預先產生柔和背景雲朵（世界高度分佈）
+    this.clouds = Array.from({ length: 14 }, (_, i) => ({
+      x: ((i * 293) % 1400) - 700,
+      y: -120 - i * 190 - ((i * 73) % 110),
+      scale: 0.7 + ((i * 37) % 10) * 0.09,
+      speed: 8 + ((i * 19) % 12),
+      opacity: 0.45 + ((i * 13) % 5) * 0.09,
+    }));
+
+    // 預先產生高空閃爍星星
+    this.stars = Array.from({ length: 65 }, (_, i) => ({
+      xRatio: ((i * 173 + 29) % 1000) / 1000,
+      yRatio: ((i * 317 + 71) % 1000) / 1000,
+      size: 1 + (i % 3) * 0.85,
+      phase: (i * 1.37) % (Math.PI * 2),
+    }));
+
+    this.resize();
+  }
+
+  resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = Math.max(320, rect.width || window.innerWidth);
+    this.height = Math.max(400, rect.height || window.innerHeight);
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  /** 在方塊落地處噴出柔和石粉粒子 */
+  emitLandingDust(x: number, y: number, hard: boolean): void {
+    const count = hard ? 16 : 8;
+    for (let i = 0; i < count; i++) {
+      const angle = Math.PI + (Math.random() - 0.5) * Math.PI * 0.9;
+      const speed = (hard ? 75 : 42) + Math.random() * (hard ? 110 : 55);
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * BLOCK_SIZE * 1.4,
+        y: y - 2,
+        vx: Math.cos(angle) * speed * 1.3,
+        vy: Math.sin(angle) * speed * 0.45 - 12,
+        size: (hard ? 4 : 3) + Math.random() * 4.5,
+        life: 0,
+        maxLife: 0.35 + Math.random() * 0.3,
+        color: hard ? 'rgba(255, 250, 235, 0.9)' : 'rgba(241, 245, 249, 0.78)',
+      });
+    }
+    if (hard) {
+      this.shakeIntensity = Math.min(6, this.shakeIntensity + 4.2);
+    } else {
+      this.shakeIntensity = Math.min(2.5, this.shakeIntensity + 1.2);
+    }
+  }
+
+  /** 方塊掉出平台時產生微弱警示波紋粒子 */
+  emitDropSplash(x: number): void {
+    for (let i = 0; i < 12; i++) {
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 40,
+        y: 195,
+        vx: (Math.random() - 0.5) * 140,
+        vy: -120 - Math.random() * 140,
+        size: 3.5 + Math.random() * 4,
+        life: 0,
+        maxLife: 0.5 + Math.random() * 0.35,
+        color: 'rgba(186, 230, 253, 0.85)',
+      });
+    }
+  }
+
+  render(snapshot: TowerSnapshot, dt: number, options: RenderOptions): void {
+    this.elapsed += dt;
+    this.updateEffects(dt);
+
+    const ctx = this.ctx;
+    ctx.save();
+
+    // 1. 動態漸層天空（隨塔高從蔚藍 → 黃昏 → 星空）
+    this.drawSky(ctx, snapshot.heightMeters);
+
+    // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或矮螢幕都有舒適的 15.5 格垂直視野
+    const desiredWorldWidth = BLOCK_SIZE * 14.0;
+    const desiredWorldHeight = BLOCK_SIZE * 16.0;
+    const scale = Math.min(
+      1.18,
+      Math.max(0.56, Math.min(this.width / desiredWorldWidth, this.height / desiredWorldHeight))
+    );
+
+    // 鏡頭震動
+    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+
+    // 鏡頭錨點放在畫面下方 70%（讓塔頂穩穩停在下三分之一，上方整片皆為寬敞下落操控區）
+    const anchorY = this.height * 0.72;
+
+    // 2. 遠景雲朵（帶視差捲動）
+    this.drawClouds(ctx, snapshot.cameraTargetY, scale, anchorY);
+
+    // 進入世界座標系（x = 0 在畫面水平正中央）
+    ctx.save();
+    ctx.translate(this.width / 2 + shakeX, anchorY + shakeY);
+    ctx.scale(scale, scale);
+    ctx.translate(0, -snapshot.cameraTargetY);
+
+    // 3. 高度標尺背景線（每 5 公尺一條）
+    this.drawAltitudeRuler(ctx, snapshot.cameraTargetY);
+
+    // 4. 低處柔和海面
+    this.drawOcean(ctx);
+
+    // 5. 城堡石造底座
+    this.drawPlatform(ctx, options.showGuides, snapshot.towerCenterOfMassX);
+
+    // 6. 最高紀錄與目前有效高度線
+    this.drawHeightLines(ctx, snapshot);
+
+    // 7. 空中方塊的落點輔助線
+    if (options.showGuides && snapshot.active) {
+      this.drawActiveGuides(ctx, snapshot.active);
+    }
+
+    // 8. 已堆疊的物理方塊
+    for (const piece of snapshot.stacked) {
+      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable);
+    }
+
+    // 9. 正在空中操控的方塊
+    if (snapshot.active) {
+      this.drawTetromino(
+        ctx,
+        snapshot.active.kind,
+        snapshot.active.x,
+        snapshot.active.y,
+        snapshot.active.angle,
+        0.96,
+        false,
+        true
+      );
+    }
+
+    // 10. 粒子特效
+    this.drawParticles(ctx);
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /** 在右上角小畫布繪製下一個方塊預覽 */
+  static renderNextPreview(canvas: HTMLCanvasElement, kind: PieceKind): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 96;
+    const h = 68;
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    ctx.clearRect(0, 0, w, h);
+    const cellSize = kind === 'I' ? 19 : 21;
+    const palette = PIECE_PALETTES[kind];
+    const cells = PIECE_CELLS[kind];
+
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    for (const cell of cells) {
+      drawStyledCell(ctx, cell.x * cellSize, cell.y * cellSize, cellSize, palette, false);
+    }
+    ctx.restore();
+  }
+
+  private updateEffects(dt: number): void {
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 22);
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 260 * dt;
+    }
+
+    for (const cloud of this.clouds) {
+      cloud.x += cloud.speed * dt;
+      if (cloud.x > 820) cloud.x = -820;
+    }
+  }
+
+  private drawSky(ctx: CanvasRenderingContext2D, heightMeters: number): void {
+    // 0m = 清爽白晝, 18m = 金橘黃昏, 38m+ = 深紫星空
+    const tSunset = clamp01(heightMeters / 18);
+    const tNight = clamp01((heightMeters - 18) / 22);
+
+    const dayTop = [56, 152, 240];
+    const dayMid = [132, 206, 255];
+    const dayBot = [224, 244, 255];
+
+    const sunTop = [59, 62, 138];
+    const sunMid = [229, 118, 122];
+    const sunBot = [253, 206, 132];
+
+    const nightTop = [15, 23, 56];
+    const nightMid = [38, 35, 92];
+    const nightBot = [74, 52, 118];
+
+    const top = lerpRgb(lerpRgb(dayTop, sunTop, tSunset), nightTop, tNight);
+    const mid = lerpRgb(lerpRgb(dayMid, sunMid, tSunset), nightMid, tNight);
+    const bot = lerpRgb(lerpRgb(dayBot, sunBot, tSunset), nightBot, tNight);
+
+    const grad = ctx.createLinearGradient(0, 0, 0, this.height);
+    grad.addColorStop(0, rgbStr(top));
+    grad.addColorStop(0.58, rgbStr(mid));
+    grad.addColorStop(1, rgbStr(bot));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // 太陽／月亮光暈
+    const sunAlpha = clamp01(1 - tNight * 0.9);
+    if (sunAlpha > 0.02) {
+      const sunX = this.width * 0.18;
+      const sunY = this.height * (0.22 + tSunset * 0.25);
+      const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 150);
+      glow.addColorStop(0, `rgba(255, 250, 214, ${0.85 * sunAlpha})`);
+      glow.addColorStop(0.35, `rgba(255, 226, 156, ${0.3 * sunAlpha})`);
+      glow.addColorStop(1, 'rgba(255, 226, 156, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 150, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 星空（超過約 14m 漸漸浮現）
+    const starAlpha = clamp01((heightMeters - 14) / 20);
+    if (starAlpha > 0.02) {
+      for (const s of this.stars) {
+        const twinkle = 0.55 + 0.45 * Math.sin(this.elapsed * 2.4 + s.phase);
+        ctx.fillStyle = `rgba(255, 252, 230, ${starAlpha * twinkle})`;
+        ctx.beginPath();
+        ctx.arc(s.xRatio * this.width, s.yRatio * this.height * 0.85, s.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  private drawClouds(
+    ctx: CanvasRenderingContext2D,
+    cameraTargetY: number,
+    scale: number,
+    anchorY: number
+  ): void {
+    const parallax = 0.35;
+    for (const c of this.clouds) {
+      const screenX = this.width / 2 + c.x * scale * 0.9;
+      const screenY = anchorY + (c.y - cameraTargetY * parallax) * scale;
+      if (screenY < -120 || screenY > this.height + 120) continue;
+
+      ctx.save();
+      ctx.translate(screenX, screenY);
+      ctx.scale(c.scale * scale, c.scale * scale);
+      ctx.fillStyle = `rgba(255, 255, 255, ${c.opacity})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, 28, 0, Math.PI * 2);
+      ctx.arc(28, 4, 22, 0, Math.PI * 2);
+      ctx.arc(-26, 6, 20, 0, Math.PI * 2);
+      ctx.arc(10, -14, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawAltitudeRuler(ctx: CanvasRenderingContext2D, cameraTargetY: number): void {
+    const minMeter = Math.max(5, Math.floor((-cameraTargetY - 520) / PIXELS_PER_METER / 5) * 5);
+    const maxMeter = Math.ceil((-cameraTargetY + 620) / PIXELS_PER_METER / 5) * 5;
+
+    ctx.save();
+    ctx.font = '600 13px "Fredoka", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    for (let m = minMeter; m <= maxMeter; m += 5) {
+      if (m <= 0) continue;
+      const y = -m * PIXELS_PER_METER;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      ctx.moveTo(-PLATFORM_HALF_WIDTH - 140, y);
+      ctx.lineTo(PLATFORM_HALF_WIDTH + 140, y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.fillText(`${m}m`, -PLATFORM_HALF_WIDTH - 148, y);
+    }
+    ctx.restore();
+  }
+
+  private drawOcean(ctx: CanvasRenderingContext2D): void {
+    const seaTop = 195;
+    const grad = ctx.createLinearGradient(0, seaTop, 0, seaTop + 340);
+    grad.addColorStop(0, '#0ea5e9');
+    grad.addColorStop(0.28, '#0284c7');
+    grad.addColorStop(1, '#0c4a6e');
+
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-1200, seaTop + 420);
+    for (let x = -1200; x <= 1200; x += 60) {
+      const wave = Math.sin(x * 0.018 + this.elapsed * 2.1) * 6;
+      ctx.lineTo(x, seaTop + wave);
+    }
+    ctx.lineTo(1200, seaTop + 420);
+    ctx.closePath();
+    ctx.fill();
+
+    // 浪花高光
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = -1200; x <= 1200; x += 60) {
+      const wave = Math.sin(x * 0.018 + this.elapsed * 2.1) * 6;
+      if (x === -1200) ctx.moveTo(x, seaTop + wave);
+      else ctx.lineTo(x, seaTop + wave);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawPlatform(
+    ctx: CanvasRenderingContext2D,
+    showGuides: boolean,
+    centerOfMassX: number | null
+  ): void {
+    ctx.save();
+
+    // 下方石柱基座（延伸至海中）
+    const pillarWidth = PLATFORM_WIDTH - 32;
+    const pillarGrad = ctx.createLinearGradient(-pillarWidth / 2, 0, pillarWidth / 2, 0);
+    pillarGrad.addColorStop(0, '#475569');
+    pillarGrad.addColorStop(0.25, '#64748b');
+    pillarGrad.addColorStop(0.75, '#475569');
+    pillarGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = pillarGrad;
+    ctx.fillRect(-pillarWidth / 2, PLATFORM_HEIGHT - 6, pillarWidth, 320);
+
+    // 城堡主平台
+    const platGrad = ctx.createLinearGradient(0, 0, 0, PLATFORM_HEIGHT);
+    platGrad.addColorStop(0, '#94a3b8');
+    platGrad.addColorStop(0.2, '#64748b');
+    platGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = platGrad;
+    roundRect(ctx, -PLATFORM_HALF_WIDTH, 0, PLATFORM_WIDTH, PLATFORM_HEIGHT, 6);
+    ctx.fill();
+
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // 頂部高亮石緣
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(-PLATFORM_HALF_WIDTH + 3, 2, PLATFORM_WIDTH - 6, 8);
+
+    // 裝飾性磚塊接縫
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-PLATFORM_HALF_WIDTH + 2, 28);
+    ctx.lineTo(PLATFORM_HALF_WIDTH - 2, 28);
+    ctx.moveTo(-PLATFORM_HALF_WIDTH + 2, 52);
+    ctx.lineTo(PLATFORM_HALF_WIDTH - 2, 52);
+    for (let x = -PLATFORM_HALF_WIDTH + BLOCK_SIZE; x < PLATFORM_HALF_WIDTH; x += BLOCK_SIZE) {
+      ctx.moveTo(x, 10);
+      ctx.lineTo(x, 28);
+      ctx.moveTo(x, 52);
+      ctx.lineTo(x, PLATFORM_HEIGHT - 2);
+    }
+    for (let x = -PLATFORM_HALF_WIDTH + HALF_BLOCK; x < PLATFORM_HALF_WIDTH; x += BLOCK_SIZE) {
+      ctx.moveTo(x, 28);
+      ctx.lineTo(x, 52);
+    }
+    ctx.stroke();
+
+    // 頂部半格刻度點（方便精準對齊）
+    if (showGuides) {
+      for (let x = -PLATFORM_HALF_WIDTH; x <= PLATFORM_HALF_WIDTH; x += HALF_BLOCK) {
+        const isWhole = Math.abs(x % BLOCK_SIZE) < 0.1;
+        ctx.fillStyle = isWhole ? '#0f172a' : 'rgba(15, 23, 42, 0.4)';
+        ctx.fillRect(x - (isWhole ? 1 : 0.75), 0, isWhole ? 2 : 1.5, isWhole ? 7 : 4);
+      }
+
+      // 整座塔的即時質心水平位置指標
+      if (centerOfMassX !== null) {
+        const clamped = Math.max(-PLATFORM_HALF_WIDTH + 8, Math.min(PLATFORM_HALF_WIDTH - 8, centerOfMassX));
+        const ratio = Math.abs(centerOfMassX) / PLATFORM_HALF_WIDTH;
+        ctx.fillStyle = ratio > 0.72 ? '#f43f5e' : ratio > 0.45 ? '#f59e0b' : '#22c55e';
+        ctx.beginPath();
+        ctx.moveTo(clamped, 12);
+        ctx.lineTo(clamped - 6, 22);
+        ctx.lineTo(clamped + 6, 22);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawHeightLines(ctx: CanvasRenderingContext2D, snapshot: TowerSnapshot): void {
+    // 本局最高紀錄虛線（金色）
+    if (snapshot.bestHeightMeters > 0.3) {
+      const bestY = -snapshot.bestHeightMeters * PIXELS_PER_METER;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(-PLATFORM_HALF_WIDTH - 95, bestY);
+      ctx.lineTo(PLATFORM_HALF_WIDTH + 95, bestY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '700 12px "Fredoka", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`BEST ${snapshot.bestHeightMeters.toFixed(1)}m`, PLATFORM_HALF_WIDTH + 100, bestY + 4);
+      ctx.restore();
+    }
+
+    // 目前穩定高度線（柔和白色）
+    if (snapshot.heightMeters > 0.3 && Math.abs(snapshot.bestHeightMeters - snapshot.heightMeters) > 0.25) {
+      const curY = snapshot.highestStableY;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(-PLATFORM_HALF_WIDTH - 65, curY);
+      ctx.lineTo(PLATFORM_HALF_WIDTH + 65, curY);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawActiveGuides(
+    ctx: CanvasRenderingContext2D,
+    active: NonNullable<TowerSnapshot['active']>
+  ): void {
+    const exactAngle = active.rotationSteps * (Math.PI / 2);
+    const bounds = getPieceLocalBounds(active.kind, exactAngle);
+    // 光柱跟著實際插值位置 active.x 滑順移動，避免視覺上與方塊分離
+    const leftX = active.x + bounds.minX;
+    const rightX = active.x + bounds.maxX;
+    const startY = active.y + bounds.minY;
+    const endY = active.projectedLandingY !== null ? active.projectedLandingY : Math.max(active.y + 420, 40);
+
+    ctx.save();
+
+    // 淡色光柱區域
+    const beamGrad = ctx.createLinearGradient(0, startY, 0, endY);
+    beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(leftX, startY, rightX - leftX, Math.max(0, endY - startY));
+
+    // 左右兩條對齊虛線
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(leftX, startY);
+    ctx.lineTo(leftX, endY);
+    ctx.moveTo(rightX, startY);
+    ctx.lineTo(rightX, endY);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawTetromino(
+    ctx: CanvasRenderingContext2D,
+    kind: PieceKind,
+    x: number,
+    y: number,
+    angle: number,
+    alpha: number,
+    isMoving: boolean,
+    isActive = false
+  ): void {
+    const palette = PIECE_PALETTES[kind];
+    const cells = PIECE_CELLS[kind];
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.globalAlpha = alpha;
+
+    // 輕微投影增加立體層次
+    ctx.shadowColor = isActive ? 'rgba(255, 255, 255, 0.35)' : 'rgba(15, 23, 42, 0.25)';
+    ctx.shadowBlur = isActive ? 14 : 6;
+    ctx.shadowOffsetY = isActive ? 0 : 3;
+
+    for (const cell of cells) {
+      drawStyledCell(ctx, cell.x * BLOCK_SIZE, cell.y * BLOCK_SIZE, BLOCK_SIZE, palette, isMoving);
+    }
+
+    ctx.restore();
+  }
+
+  private drawParticles(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    for (const p of this.particles) {
+      const t = 1 - p.life / p.maxLife;
+      ctx.globalAlpha = t;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (0.5 + 0.5 * t), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/** 繪製單一帶有斜角高光與細微磚紋的繪本石磚 */
+function drawStyledCell(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  palette: (typeof PIECE_PALETTES)[PieceKind],
+  isMoving: boolean
+): void {
+  const half = size / 2;
+  const x = cx - half;
+  const y = cy - half;
+  const pad = 0.8;
+  const inner = size - pad * 2;
+  const bevel = Math.max(3.5, size * 0.14);
+
+  ctx.save();
+
+  // 底色方塊（保留外層陰影）
+  ctx.fillStyle = palette.base;
+  roundRect(ctx, x + pad, y + pad, inner, inner, 4);
+  ctx.fill();
+
+  // 上側與左側亮面斜角（關閉陰影以免內部髒汙）
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = palette.light;
+  ctx.beginPath();
+  ctx.moveTo(x + pad + 2, y + pad + 2);
+  ctx.lineTo(x + size - pad - 2, y + pad + 2);
+  ctx.lineTo(x + size - pad - bevel, y + pad + bevel);
+  ctx.lineTo(x + pad + bevel, y + pad + bevel);
+  ctx.lineTo(x + pad + bevel, y + size - pad - bevel);
+  ctx.lineTo(x + pad + 2, y + size - pad - 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // 下側與右側暗面斜角
+  ctx.fillStyle = palette.dark;
+  ctx.beginPath();
+  ctx.moveTo(x + size - pad - 2, y + pad + 2);
+  ctx.lineTo(x + size - pad - 2, y + size - pad - 2);
+  ctx.lineTo(x + pad + 2, y + size - pad - 2);
+  ctx.lineTo(x + pad + bevel, y + size - pad - bevel);
+  ctx.lineTo(x + size - pad - bevel, y + size - pad - bevel);
+  ctx.lineTo(x + size - pad - bevel, y + pad + bevel);
+  ctx.closePath();
+  ctx.fill();
+
+  // 中央微微高光點綴（石磚質感）
+  const prevAlpha = ctx.globalAlpha;
+  ctx.fillStyle = palette.accent;
+  ctx.globalAlpha = prevAlpha * (isMoving ? 0.35 : 0.22);
+  ctx.fillRect(x + pad + bevel + 2, y + pad + bevel + 2, inner - bevel * 2 - 4, 3);
+  ctx.globalAlpha = prevAlpha;
+
+  // 外框線
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = Math.max(1.4, size * 0.05);
+  roundRect(ctx, x + pad, y + pad, inner, inner, 4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function lerpRgb(a: number[], b: number[], t: number): number[] {
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+}
+
+function rgbStr(c: number[]): string {
+  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+}
