@@ -32,6 +32,7 @@ type ScreenState =
 interface SavedRecords {
   endlessBestMeters: number;
   survivalBestMeters: number;
+  puzzleBestBlocks: number;
   raceBestSeconds: Record<string, number>;
 }
 
@@ -57,14 +58,18 @@ const nextCanvas = getRequiredEl<HTMLCanvasElement>('next-canvas');
 const opponentsPanel = getRequiredEl<HTMLElement>('opponents-panel');
 const countdownOverlay = getRequiredEl<HTMLElement>('countdown-overlay');
 const countdownText = getRequiredEl<HTMLElement>('countdown-text');
+const spectateBanner = getRequiredEl<HTMLElement>('spectate-banner');
 
 // HUD 元素
+const hudHeightLabel = getRequiredEl<HTMLElement>('hud-height-label');
 const hudHeight = getRequiredEl<HTMLElement>('hud-height');
 const hudHeightUnit = getRequiredEl<HTMLElement>('hud-height-unit');
 const cardTimer = getRequiredEl<HTMLElement>('card-timer');
 const hudTimer = getRequiredEl<HTMLElement>('hud-timer');
 const cardLives = getRequiredEl<HTMLElement>('card-lives');
 const hudLives = getRequiredEl<HTMLElement>('hud-lives');
+const cardLaser = getRequiredEl<HTMLElement>('card-laser');
+const hudLaser = getRequiredEl<HTMLElement>('hud-laser');
 const hudBestLabel = getRequiredEl<HTMLElement>('hud-best-label');
 const hudBest = getRequiredEl<HTMLElement>('hud-best');
 const hudBestUnit = getRequiredEl<HTMLElement>('hud-best-unit');
@@ -218,6 +223,7 @@ function loadRecords(): SavedRecords {
   const fallback: SavedRecords = {
     endlessBestMeters: 0,
     survivalBestMeters: 0,
+    puzzleBestBlocks: 0,
     raceBestSeconds: {},
   };
   try {
@@ -232,6 +238,10 @@ function loadRecords(): SavedRecords {
       survivalBestMeters:
         typeof parsed.survivalBestMeters === 'number' && Number.isFinite(parsed.survivalBestMeters)
           ? parsed.survivalBestMeters
+          : 0,
+      puzzleBestBlocks:
+        typeof parsed.puzzleBestBlocks === 'number' && Number.isFinite(parsed.puzzleBestBlocks)
+          ? parsed.puzzleBestBlocks
           : 0,
       raceBestSeconds:
         parsed.raceBestSeconds && typeof parsed.raceBestSeconds === 'object'
@@ -299,6 +309,7 @@ function formatTime(seconds: number): string {
 function getModeBadgeText(mode: GameMode, target: number): string {
   if (mode === 'race') return `🏁 競速 ${target}m`;
   if (mode === 'survival') return '❤️ 生存';
+  if (mode === 'puzzle') return '🧩 益智';
   return '♾️ 無盡';
 }
 
@@ -350,6 +361,12 @@ function updateModeSelectorUi(): void {
         ? `🏆 最佳高度：${records.survivalBestMeters.toFixed(1)}m`
         : '最佳高度：尚無紀錄';
     overlayDesc.textContent = `共有 ${RULES.survivalLives} 顆愛心，方塊掉出平台會扣 1 顆，在愛心歸零前盡可能疊到最高！`;
+  } else if (selectedMode === 'puzzle') {
+    modeRecord.textContent =
+      records.puzzleBestBlocks > 0
+        ? `🏆 最多放置：${records.puzzleBestBlocks} 塊`
+        : '最多放置：尚無紀錄';
+    overlayDesc.textContent = `紅色雷射死亡線會從 ${RULES.puzzleStartMeters}m 持續下降！在觸碰雷射線前塞進越多方塊越好；只要有任一方塊掉落就立刻鎖定不能再放！`;
   } else {
     modeRecord.textContent =
       records.endlessBestMeters > 0
@@ -365,11 +382,17 @@ function clearOpponents(): void {
   opponentsPanel.classList.add('hidden');
 }
 
+function hideSpectateBanner(): void {
+  spectateBanner.classList.add('hidden');
+  spectateBanner.textContent = '';
+}
+
 function showMenu(): void {
   screenState = 'menu';
   mpMenuOpenDuringMatch = false;
   activeRoundId = -1;
   countdownOverlay.classList.add('hidden');
+  hideSpectateBanner();
   clearOpponents();
   clearMpError();
 
@@ -405,6 +428,7 @@ function showMpLobby(): void {
   screenState = 'mp-lobby';
   mpMenuOpenDuringMatch = false;
   countdownOverlay.classList.add('hidden');
+  hideSpectateBanner();
   clearOpponents();
   clearMpError();
 
@@ -429,6 +453,7 @@ function showMpRoom(room: RoomData): void {
   screenState = 'mp-room';
   mpMenuOpenDuringMatch = false;
   countdownOverlay.classList.add('hidden');
+  hideSpectateBanner();
   clearOpponents();
 
   hideAllOverlaySections();
@@ -540,6 +565,13 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
       const room = mp.getCurrentRoom();
       if (room && !room.winnerId) {
         screenState = 'mp-spectating';
+        if (snap.mode === 'puzzle') {
+          const reason = snap.endReason === 'puzzle_drop' ? '有方塊掉落' : '觸碰雷射線';
+          spectateBanner.textContent = `🔒 ${reason}，已鎖定成績（${snap.puzzleScore} 塊），等待其他玩家完成…`;
+        } else {
+          spectateBanner.textContent = '💥 愛心歸零已淘汰，觀戰中…';
+        }
+        spectateBanner.classList.remove('hidden');
       }
     }
     syncHud();
@@ -567,6 +599,13 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
       saveRecords(records);
     }
     isNewRecord = brokeRecordThisRound && snap.bestHeightMeters > 0;
+    sound.playGameOver();
+  } else if (status === 'lost' && snap.mode === 'puzzle') {
+    if (snap.puzzleScore > records.puzzleBestBlocks) {
+      records.puzzleBestBlocks = snap.puzzleScore;
+      saveRecords(records);
+      isNewRecord = true;
+    }
     sound.playGameOver();
   }
 
@@ -596,6 +635,24 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
     res2Val.textContent = `${snap.placedCount}`;
     res3Label.textContent = '掉落失誤';
     res3Val.textContent = `${snap.droppedCount}`;
+  } else if (snap.mode === 'puzzle') {
+    const byDrop = snap.endReason === 'puzzle_drop';
+    overlayBadge.textContent = '🧩 益智模式 · 鎖定結算';
+    overlayBadge.className = 'badge badge-lose';
+    overlayTitle.textContent = '挑戰結束！';
+    overlaySubtitle.textContent = byDrop ? '方塊掉落，無法繼續放置' : '觸碰下降雷射線，封頂結算';
+    overlayDesc.textContent = isNewRecord
+      ? `太神啦！你成功塞進 ${snap.puzzleScore} 塊，創下益智模式新紀錄！`
+      : byDrop
+        ? '益智模式只要掉 1 塊就會立刻鎖定喔！下次放得更緊密穩固吧。'
+        : '雷射線壓下來前盡量往低處橫向塞滿，就能塞進更多方塊！';
+
+    res1Label.textContent = '有效方塊';
+    res1Val.textContent = `${snap.puzzleScore} 塊`;
+    res2Label.textContent = '撐過時間';
+    res2Val.textContent = formatTime(snap.elapsedSeconds);
+    res3Label.textContent = '死亡線高度';
+    res3Val.textContent = `${snap.puzzleLaserMeters.toFixed(1)}m`;
   } else {
     overlayBadge.textContent = '❤️ 生存模式 · 結束';
     overlayBadge.className = 'badge badge-lose';
@@ -644,7 +701,7 @@ function showMpResult(room: RoomData): void {
   overlaySubtitle.textContent = `${getModeBadgeText(room.mode, room.raceTargetMeters)} · 房號 ${room.code}`;
   overlayDesc.classList.add('hidden');
 
-  // 依冠軍 → 存活 → 最高高度排序
+  // 依冠軍 → 模式指標排序
   const players = getSortedPlayers(room);
   const snaps = room.snapshots || {};
   players.sort((a, b) => {
@@ -652,6 +709,9 @@ function showMpResult(room: RoomData): void {
     if (b.uid === room.winnerId) return 1;
     const sa = snaps[a.uid];
     const sb = snaps[b.uid];
+    if (room.mode === 'puzzle') {
+      return (sb?.sc ?? 0) - (sa?.sc ?? 0);
+    }
     if (room.mode === 'survival') {
       const la = sa?.st === 2 ? -1 : sa?.l ?? RULES.survivalLives;
       const lb = sb?.st === 2 ? -1 : sb?.l ?? RULES.survivalLives;
@@ -668,9 +728,11 @@ function showMpResult(room: RoomData): void {
     if (p.uid === myUid) li.classList.add('is-me');
     const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
     const meta =
-      room.mode === 'survival'
-        ? `${(s?.bh ?? 0).toFixed(1)}m · ${s?.st === 2 ? '淘汰' : '❤️'.repeat(s?.l ?? RULES.survivalLives)}`
-        : `${(s?.h ?? 0).toFixed(1)}m${p.uid === room.winnerId ? ' · 完賽' : ''}`;
+      room.mode === 'puzzle'
+        ? `${s?.sc ?? 0} 塊`
+        : room.mode === 'survival'
+          ? `${(s?.bh ?? 0).toFixed(1)}m · ${s?.st === 2 ? '淘汰' : '❤️'.repeat(s?.l ?? RULES.survivalLives)}`
+          : `${(s?.h ?? 0).toFixed(1)}m${p.uid === room.winnerId ? ' · 完賽' : ''}`;
     li.innerHTML = `<span>${medal} ${escapeHtml(p.name)}${p.uid === myUid ? '（你）' : ''}</span><span class="pl-meta">${meta}</span>`;
     resultRanking.appendChild(li);
   });
@@ -734,6 +796,7 @@ function handleRoomUpdate(room: RoomData | null): void {
 
   // 若已出現贏家，切到聯機結算畫面
   if (room.winnerId) {
+    hideSpectateBanner();
     showMpResult(room);
   }
 }
@@ -812,7 +875,9 @@ function syncOpponents(room: RoomData): void {
     view.card.classList.toggle('opp-lost', compact.st === 2);
     view.card.classList.toggle('opp-won', room.winnerId === p.uid || compact.st === 1);
 
-    if (room.mode === 'survival') {
+    if (room.mode === 'puzzle') {
+      view.statEl.textContent = `${compact.sc ?? 0} 塊`;
+    } else if (room.mode === 'survival') {
       view.statEl.textContent = compact.st === 2 ? '淘汰' : '❤️'.repeat(compact.l);
     } else {
       view.statEl.textContent = `${compact.h.toFixed(1)}m`;
@@ -822,7 +887,7 @@ function syncOpponents(room: RoomData): void {
       view.pillEl.textContent = '👑 勝出';
       view.pillEl.classList.remove('hidden');
     } else if (compact.st === 2) {
-      view.pillEl.textContent = '💥 淘汰';
+      view.pillEl.textContent = room.mode === 'puzzle' ? '🔒 已鎖定' : '💥 淘汰';
       view.pillEl.classList.remove('hidden');
     } else if (room.mode === 'race' && compact.rh > 0) {
       const left = Math.max(0, RULES.raceHoldSeconds - compact.rh).toFixed(1);
@@ -891,31 +956,50 @@ function syncHud(): void {
   cardBest.classList.toggle('hidden', inMp);
 
   if (snap.mode === 'race') {
+    hudHeightLabel.textContent = '目前高度';
     hudHeight.textContent = snap.heightMeters.toFixed(1);
     hudHeightUnit.textContent = `/ ${snap.raceTargetMeters}m`;
     cardTimer.classList.remove('hidden');
     cardLives.classList.add('hidden');
+    cardLaser.classList.add('hidden');
     cardDropped.classList.remove('hidden');
     hudBestLabel.textContent = '最快紀錄';
     const bestSec = records.raceBestSeconds[String(snap.raceTargetMeters)];
     hudBest.textContent = bestSec !== undefined ? formatTime(bestSec) : '--:--.-';
     hudBestUnit.textContent = '';
   } else if (snap.mode === 'survival') {
+    hudHeightLabel.textContent = '目前高度';
     hudHeight.textContent = snap.heightMeters.toFixed(1);
     hudHeightUnit.textContent = 'm';
     cardTimer.classList.add('hidden');
     cardLives.classList.remove('hidden');
+    cardLaser.classList.add('hidden');
     cardDropped.classList.add('hidden');
     hudLives.textContent = '❤️'.repeat(snap.lives) + '🖤'.repeat(Math.max(0, snap.maxLives - snap.lives));
     hudBestLabel.textContent = '最佳高度';
     const bestM = Math.max(records.survivalBestMeters, snap.bestHeightMeters);
     hudBest.textContent = bestM.toFixed(1);
     hudBestUnit.textContent = 'm';
+  } else if (snap.mode === 'puzzle') {
+    hudHeightLabel.textContent = '有效方塊';
+    hudHeight.textContent = String(snap.puzzleScore);
+    hudHeightUnit.textContent = '塊';
+    cardTimer.classList.add('hidden');
+    cardLives.classList.add('hidden');
+    cardLaser.classList.remove('hidden');
+    hudLaser.textContent = snap.puzzleLaserMeters.toFixed(1);
+    cardDropped.classList.add('hidden');
+    hudBestLabel.textContent = '最多紀錄';
+    const bestB = Math.max(records.puzzleBestBlocks, snap.puzzleScore);
+    hudBest.textContent = String(bestB);
+    hudBestUnit.textContent = '塊';
   } else {
+    hudHeightLabel.textContent = '目前高度';
     hudHeight.textContent = snap.heightMeters.toFixed(1);
     hudHeightUnit.textContent = 'm';
     cardTimer.classList.add('hidden');
     cardLives.classList.add('hidden');
+    cardLaser.classList.add('hidden');
     cardDropped.classList.remove('hidden');
     hudBestLabel.textContent = '最高紀錄';
     const bestM = Math.max(records.endlessBestMeters, snap.bestHeightMeters);
@@ -1011,7 +1095,8 @@ btnMpCreate.addEventListener('click', async () => {
   clearMpError();
   const nick = inputNickname.value.trim();
   if (nick) saveNickname(nick);
-  const mpMode: MultiplayerMode = selectedMode === 'survival' ? 'survival' : 'race';
+  const mpMode: MultiplayerMode =
+    selectedMode === 'survival' || selectedMode === 'puzzle' ? selectedMode : 'race';
   btnMpCreate.disabled = true;
   btnMpCreate.textContent = '建立中…';
   await mp.createRoom(nick, mpMode, selectedRaceTarget);

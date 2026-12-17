@@ -18,6 +18,7 @@ import type {
   GameConfig,
   PieceKind,
   PieceSnapshot,
+  RoundEndReason,
   RoundStatus,
   TowerEvents,
   TowerSnapshot,
@@ -83,6 +84,9 @@ export class TowerEngine {
   private raceHoldSeconds = 0;
   private lastHoldTickSec = -1;
   private lives: number;
+  private puzzleLaserMeters: number = RULES.puzzleStartMeters;
+  private puzzleScore = 0;
+  private endReason: RoundEndReason = null;
   private bag: PieceBag;
   private nextId = 1;
   private stacked: StackedPiece[] = [];
@@ -167,6 +171,9 @@ export class TowerEngine {
     this.elapsedSeconds = 0;
     this.raceHoldSeconds = 0;
     this.lastHoldTickSec = -1;
+    this.puzzleLaserMeters = RULES.puzzleStartMeters;
+    this.puzzleScore = 0;
+    this.endReason = null;
     this.heightMeters = 0;
     this.bestHeightMeters = 0;
     this.highestStableY = 0;
@@ -380,6 +387,9 @@ export class TowerEngine {
       raceHoldRequired: RULES.raceHoldSeconds,
       lives: this.lives,
       maxLives: this.config.maxLives,
+      puzzleLaserMeters: this.puzzleLaserMeters,
+      puzzleScore: this.puzzleScore,
+      endReason: this.endReason,
       stacked: stackedSnapshots,
       active: activeSnapshot,
       nextKind: this.bag.peek(),
@@ -704,8 +714,12 @@ export class TowerEngine {
         if (this.status === 'playing' && this.config.mode === 'survival') {
           this.lives = Math.max(0, this.lives - 1);
           if (this.lives === 0) {
-            this.finishRound('lost');
+            this.finishRound('lost', 'lives_out');
           }
+        } else if (this.status === 'playing' && this.config.mode === 'puzzle') {
+          // 益智模式：只要有方塊掉落，立刻鎖定不能再放！
+          this.puzzleScore = this.countSafePuzzleBlocks();
+          this.finishRound('lost', 'puzzle_drop');
         }
         continue;
       }
@@ -747,11 +761,26 @@ export class TowerEngine {
         }
         if (this.raceHoldSeconds >= RULES.raceHoldSeconds) {
           this.raceHoldSeconds = RULES.raceHoldSeconds;
-          this.finishRound('won');
+          this.finishRound('won', 'race_win');
         }
       } else {
         this.raceHoldSeconds = 0;
         this.lastHoldTickSec = -1;
+      }
+    }
+
+    // 益智模式：雷射死亡線持續下降；一旦碰到已穩定方塊或降到底座即鎖定結算
+    if (this.status === 'playing' && this.config.mode === 'puzzle') {
+      this.puzzleLaserMeters = Math.max(0, this.puzzleLaserMeters - RULES.puzzleDropRate * dt);
+      const laserY = -this.puzzleLaserMeters * PIXELS_PER_METER;
+      this.puzzleScore = this.countSafePuzzleBlocks();
+
+      const hitLaser = this.stacked.some(
+        (item) => item.stable && item.body.bounds.min.y < laserY - 1
+      );
+      if (hitLaser || this.puzzleLaserMeters <= 0.05) {
+        this.puzzleScore = this.countSafePuzzleBlocks();
+        this.finishRound('lost', 'puzzle_laser');
       }
     }
 
@@ -778,9 +807,21 @@ export class TowerEngine {
     this.cameraFocusY += (this.cameraDesiredY - this.cameraFocusY) * camAlpha;
   }
 
-  private finishRound(result: 'won' | 'lost'): void {
+  private countSafePuzzleBlocks(): number {
+    const laserY = -this.puzzleLaserMeters * PIXELS_PER_METER;
+    let count = 0;
+    for (const item of this.stacked) {
+      if (item.body.bounds.min.y >= laserY - 2 && item.body.position.y < DROP_FAIL_Y) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private finishRound(result: 'won' | 'lost', reason: RoundEndReason): void {
     if (this.status !== 'playing') return;
     this.status = result;
+    this.endReason = reason;
     this.active = null;
     this.softDropHeld = false;
     this.events.onRoundEnd?.({ status: result, snapshot: this.getSnapshot(1) });

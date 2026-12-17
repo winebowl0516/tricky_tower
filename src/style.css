@@ -318,8 +318,8 @@ body,
 
 .mode-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   padding: 4px;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.07);
@@ -327,16 +327,17 @@ body,
 }
 
 .mode-tab {
-  padding: 8px 6px;
+  padding: 8px 4px;
   border: none;
   border-radius: 10px;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
 }
 
 .mode-tab:hover {
@@ -686,7 +687,7 @@ body,
 }
 
 .mp-mode-tabs {
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
 }
 
 .mp-mode-tab {
@@ -891,6 +892,24 @@ body,
   font-weight: 700;
   color: #fef08a;
   text-shadow: 0 10px 32px rgba(15, 23, 42, 0.7), 0 0 24px rgba(250, 204, 21, 0.55);
+}
+
+/* 聯機淘汰／鎖定後等待其他人結算的提示橫幅 */
+.spectate-banner {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(251, 113, 133, 0.65);
+  color: #fecdd3;
+  font-size: 13.5px;
+  font-weight: 700;
+  z-index: 16;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .overlay-seed-row {

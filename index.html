@@ -31,6 +31,10 @@
             <span class="stat-label">剩餘生命</span>
             <span class="stat-value stat-hearts" id="hud-lives">❤️❤️❤️</span>
           </div>
+          <div id="card-laser" class="stat-card stat-warn hidden">
+            <span class="stat-label">⚠️ 死亡線</span>
+            <span class="stat-value stat-mono"><strong id="hud-laser">13.0</strong><small>m</small></span>
+          </div>
           <div id="card-best" class="stat-card">
             <span id="hud-best-label" class="stat-label">最佳紀錄</span>
             <span class="stat-value stat-mono"><strong id="hud-best">--</strong><small id="hud-best-unit"></small></span>
@@ -95,6 +99,9 @@
         <span id="countdown-text">3</span>
       </div>
 
+      <!-- 聯機等待其他玩家結算橫幅 -->
+      <div id="spectate-banner" class="spectate-banner hidden"></div>
+
       <!-- 單人／暫停／結算／聯機大廳覆蓋層 -->
       <div id="overlay" class="overlay">
         <div class="overlay-card">
@@ -107,6 +114,7 @@
             <div class="mode-tabs" role="tablist" aria-label="選擇遊戲模式">
               <button class="mode-tab active" data-mode="race" type="button" role="tab">🏁 競速</button>
               <button class="mode-tab" data-mode="survival" type="button" role="tab">❤️ 生存</button>
+              <button class="mode-tab" data-mode="puzzle" type="button" role="tab">🧩 益智</button>
               <button class="mode-tab" data-mode="endless" type="button" role="tab">♾️ 無盡</button>
             </div>
 
@@ -151,6 +159,7 @@
               <div class="mode-tabs mp-mode-tabs">
                 <button class="mp-mode-tab active" data-mp-mode="race" type="button">🏁 競速</button>
                 <button class="mp-mode-tab" data-mp-mode="survival" type="button">❤️ 生存</button>
+                <button class="mp-mode-tab" data-mp-mode="puzzle" type="button">🧩 益智</button>
               </div>
               <div id="mp-race-targets" class="race-pills mp-race-pills">
                 <button class="mp-race-pill active" data-mp-target="15" type="button">15m</button>

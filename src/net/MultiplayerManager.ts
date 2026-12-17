@@ -334,9 +334,10 @@ export class MultiplayerManager {
     );
   }
 
-  /** 生存模式由房主負責檢查是否只剩最後一位生還者或全員淘汰 */
+  /** 生存／益智模式由房主負責檢查勝負並寫入冠軍 */
   private checkHostSurvivalWinner(room: RoomData): void {
-    if (!this.isHost() || room.status !== 'playing' || room.mode !== 'survival') return;
+    if (!this.isHost() || room.status !== 'playing') return;
+    if (room.mode !== 'survival' && room.mode !== 'puzzle') return;
     if (room.winnerId) return;
 
     const players = room.players ? Object.values(room.players) : [];
@@ -352,7 +353,26 @@ export class MultiplayerManager {
       else alive.push(p);
     }
 
-    // 多人對戰時只剩 1 位生還者
+    if (room.mode === 'puzzle') {
+      // 益智模式：等全房所有玩家都鎖定結束後，比誰安全放入最多方塊
+      if (alive.length > 0) return;
+      let bestPlayer = players[0];
+      let bestScore = -1;
+      for (const p of players) {
+        const sc = snaps[p.uid]?.sc ?? 0;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestPlayer = p;
+        }
+      }
+      void update(ref(db, `rooms/${room.code}`), {
+        winnerId: bestPlayer.uid,
+        winnerName: bestPlayer.name,
+      });
+      return;
+    }
+
+    // 生存模式：多人對戰時只剩 1 位生還者
     if (players.length >= 2 && alive.length === 1 && lostIds.size >= 1) {
       const winner = alive[0];
       void update(ref(db, `rooms/${room.code}`), {

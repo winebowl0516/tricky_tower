@@ -2,7 +2,7 @@ import { RULES } from '../core/constants';
 import type { GameMode, PieceKind, RoundStatus, TowerSnapshot } from '../core/types';
 
 export type RoomStatus = 'waiting' | 'playing';
-export type MultiplayerMode = Extract<GameMode, 'race' | 'survival'>;
+export type MultiplayerMode = Extract<GameMode, 'race' | 'survival' | 'puzzle'>;
 
 export interface RoomPlayer {
   uid: string;
@@ -23,6 +23,10 @@ export interface CompactSnapshot {
   l: number;
   /** 競速模式達標累積秒數（2 位小數） */
   rh: number;
+  /** 益智模式雷射線高度（1 位小數） */
+  pl?: number;
+  /** 益智模式有效安全方塊數 */
+  sc?: number;
   /** 0 = playing, 1 = won, 2 = lost */
   st: 0 | 1 | 2;
   /** 鏡頭焦點 Y */
@@ -75,6 +79,8 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
     bh: Math.round(snap.bestHeightMeters * 10) / 10,
     l: snap.lives,
     rh: Math.round(snap.raceHoldSeconds * 100) / 100,
+    pl: Math.round(snap.puzzleLaserMeters * 10) / 10,
+    sc: snap.puzzleScore,
     st,
     cy: Math.round(snap.cameraTargetY),
     hy: Math.round(snap.highestStableY),
@@ -140,6 +146,9 @@ export function decodeCompactSnapshot(
     raceHoldRequired: RULES.raceHoldSeconds,
     lives: compact.l ?? RULES.survivalLives,
     maxLives: RULES.survivalLives,
+    puzzleLaserMeters: compact.pl ?? RULES.puzzleStartMeters,
+    puzzleScore: compact.sc ?? 0,
+    endReason: null,
     stacked,
     active,
     nextKind: 'I',

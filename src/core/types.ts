@@ -1,11 +1,14 @@
 /** 經典七種四格方塊類型 */
 export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L';
 
-/** 遊戲模式：競速、生存、無盡練習 */
-export type GameMode = 'race' | 'survival' | 'endless';
+/** 遊戲模式：競速、生存、益智（下降死亡線）、無盡練習 */
+export type GameMode = 'race' | 'survival' | 'puzzle' | 'endless';
 
 /** 單局勝負狀態 */
 export type RoundStatus = 'playing' | 'won' | 'lost';
+
+/** 結束原因（供結算畫面顯示具體說明） */
+export type RoundEndReason = 'race_win' | 'lives_out' | 'puzzle_drop' | 'puzzle_laser' | null;
 
 /** 單局規則設定 */
 export interface GameConfig {
@@ -69,6 +72,12 @@ export interface TowerSnapshot {
   lives: number;
   /** 生存模式最大愛心 */
   maxLives: number;
+  /** 益智模式目前雷射死亡線高度（公尺） */
+  puzzleLaserMeters: number;
+  /** 益智模式目前有效安全方塊數（在雷射線以下且未掉落） */
+  puzzleScore: number;
+  /** 本局結束原因 */
+  endReason: RoundEndReason;
   stacked: PieceSnapshot[];
   active: ActivePieceSnapshot | null;
   nextKind: PieceKind;

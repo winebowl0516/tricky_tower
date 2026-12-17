@@ -196,12 +196,14 @@ export class TowerRenderer {
     // 5. 城堡石造底座
     this.drawPlatform(ctx, options.showGuides && !isCompact, snapshot.towerCenterOfMassX);
 
-    // 6. 最高紀錄、目前有效高度線與競速模式終點線
+    // 6. 最高紀錄、目前有效高度線、競速終點線與益智雷射死亡線
     if (!isCompact) {
       this.drawHeightLines(ctx, snapshot);
     }
     if (snapshot.mode === 'race') {
       this.drawRaceFinishLine(ctx, snapshot);
+    } else if (snapshot.mode === 'puzzle') {
+      this.drawPuzzleLaserLine(ctx, snapshot, isCompact);
     }
 
     // 7. 空中方塊的落點輔助線
@@ -623,6 +625,84 @@ export class TowerRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(`保持穩定！${leftSec}s`, 0, barY - 4);
+    }
+
+    ctx.restore();
+  }
+
+  /** 繪製益智模式的下降紅色雷射死亡線 */
+  private drawPuzzleLaserLine(
+    ctx: CanvasRenderingContext2D,
+    snapshot: TowerSnapshot,
+    isCompact: boolean
+  ): void {
+    const laserY = -snapshot.puzzleLaserMeters * PIXELS_PER_METER;
+    const left = -PLATFORM_HALF_WIDTH - 150;
+    const right = PLATFORM_HALF_WIDTH + 150;
+    const width = right - left;
+    const clearance = snapshot.puzzleLaserMeters - snapshot.heightMeters;
+    const isDanger = clearance <= 2.2;
+    const pulseSpeed = isDanger ? 14 : 4;
+    const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * pulseSpeed);
+
+    ctx.save();
+
+    // 雷射線上方淡淡的紅色危險區域遮罩（表示禁止疊入）
+    if (!isCompact) {
+      const dangerGrad = ctx.createLinearGradient(0, laserY - 120, 0, laserY);
+      dangerGrad.addColorStop(0, 'rgba(244, 63, 94, 0)');
+      dangerGrad.addColorStop(1, `rgba(244, 63, 94, ${isDanger ? 0.28 * pulse : 0.14})`);
+      ctx.fillStyle = dangerGrad;
+      ctx.fillRect(left, laserY - 120, width, 120);
+    }
+
+    // 外層發光紅帶
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.55 * pulse})`;
+    ctx.lineWidth = isCompact ? 8 : isDanger ? 14 : 10;
+    ctx.beginPath();
+    ctx.moveTo(left, laserY);
+    ctx.lineTo(right, laserY);
+    ctx.stroke();
+
+    // 中層亮紅線
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = isCompact ? 4 : 5;
+    ctx.beginPath();
+    ctx.moveTo(left, laserY);
+    ctx.lineTo(right, laserY);
+    ctx.stroke();
+
+    // 核心亮白光束
+    ctx.strokeStyle = `rgba(255, 241, 242, ${0.95 * pulse})`;
+    ctx.lineWidth = isCompact ? 1.8 : 2;
+    ctx.beginPath();
+    ctx.moveTo(left, laserY);
+    ctx.lineTo(right, laserY);
+    ctx.stroke();
+
+    if (!isCompact) {
+      // 兩側雷射發射器三角形
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.moveTo(left - 14, laserY - 10);
+      ctx.lineTo(left + 4, laserY);
+      ctx.lineTo(left - 14, laserY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(right + 14, laserY - 10);
+      ctx.lineTo(right - 4, laserY);
+      ctx.lineTo(right + 14, laserY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // 左側即時高度標籤
+      ctx.fillStyle = isDanger ? '#fecdd3' : '#fda4af';
+      ctx.font = '700 14px "Fredoka", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`⚠️ ${snapshot.puzzleLaserMeters.toFixed(1)}m ↓`, left - 20, laserY);
     }
 
     ctx.restore();

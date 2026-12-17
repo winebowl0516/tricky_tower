@@ -55,6 +55,10 @@ export const RULES = {
   raceHoldSeconds: 2.0,
   /** 生存模式初始愛心數 */
   survivalLives: 3,
+  /** 益智模式雷射死亡線初始高度（公尺） */
+  puzzleStartMeters: 13.0,
+  /** 益智模式雷射死亡線下降速度（公尺 / 秒） */
+  puzzleDropRate: 0.12,
 } as const;
 
 /** 空中操控速度（像素 / 秒） */
