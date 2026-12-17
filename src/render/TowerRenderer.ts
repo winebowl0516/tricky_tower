@@ -856,7 +856,7 @@ export class TowerRenderer {
     ctx.restore();
   }
 
-  /** 世界空間：精準遮住塔頂往下第 2、3、4 層的完全不透明局部濃霧（第 1 層與第 5 層以下保持可見） */
+  /** 世界空間：90% 不透明的柔和羽化雲霧，只露出塔頂最上面 1 層，其餘向下自然淹沒 */
   private drawFogWorld(
     ctx: CanvasRenderingContext2D,
     snapshot: TowerSnapshot,
@@ -865,49 +865,51 @@ export class TowerRenderer {
     const h = snapshot.hazard;
     const fadeIn = Math.min(1, h.progress / 0.12);
     const fadeOut = Math.min(1, (1 - h.progress) / 0.14);
-    const alpha = Math.min(fadeIn, fadeOut);
-    if (alpha <= 0.02) return;
+    const visibility = Math.min(fadeIn, fadeOut);
+    if (visibility <= 0.02) return;
 
-    // 以最上層為第 1 層（highestStableY ~ +1 格），霧帶覆蓋第 2、3、4 層（+1 ~ +4 格）
-    const topY = snapshot.highestStableY + BLOCK_SIZE * 0.95;
-    const botY = snapshot.highestStableY + BLOCK_SIZE * 4.05;
-    const bandH = botY - topY;
-    const leftX = -PLATFORM_HALF_WIDTH - BLOCK_SIZE * 4.2;
-    const rightX = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.2;
-    const bandW = rightX - leftX;
+    // 90% 不透明度（保留 10% 若隱若現的輪廓，避免死白貼圖感）
+    const maxOpacity = 0.9 * visibility;
+    // 只露出最上面 1 層（highestStableY ~ +0.85 格），往下約 1.4 格柔和過渡到 90% 濃霧
+    const fadeStartY = snapshot.highestStableY + BLOCK_SIZE * 0.7;
+    const solidStartY = snapshot.highestStableY + BLOCK_SIZE * 2.1;
+    const botY = Math.max(snapshot.cameraTargetY + BLOCK_SIZE * 18, 620);
+    const leftX = -PLATFORM_HALF_WIDTH - BLOCK_SIZE * 18;
+    const rightX = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 18;
+    const totalH = Math.max(1, botY - fadeStartY);
+    const solidStop = Math.min(0.6, (solidStartY - fadeStartY) / totalH);
 
     ctx.save();
 
-    // 1. 中央 100% 完全不透明的局部矩形霧帶（左右兩端稍微柔化）
-    const gradX = ctx.createLinearGradient(leftX, 0, rightX, 0);
-    gradX.addColorStop(0, 'rgba(220, 228, 238, 0)');
-    gradX.addColorStop(0.14, `rgba(220, 228, 238, ${alpha})`);
-    gradX.addColorStop(0.86, `rgba(220, 228, 238, ${alpha})`);
-    gradX.addColorStop(1, 'rgba(220, 228, 238, 0)');
-    ctx.fillStyle = gradX;
-    roundRect(ctx, leftX, topY, bandW, bandH, 28);
-    ctx.fill();
+    // 1. 寬廣的柔和垂直漸層霧幕（無硬邊矩形）
+    const gradY = ctx.createLinearGradient(0, fadeStartY, 0, botY);
+    gradY.addColorStop(0, 'rgba(226, 232, 240, 0)');
+    gradY.addColorStop(solidStop * 0.5, `rgba(226, 232, 240, ${maxOpacity * 0.45})`);
+    gradY.addColorStop(solidStop, `rgba(218, 226, 236, ${maxOpacity})`);
+    gradY.addColorStop(1, `rgba(195, 206, 220, ${Math.min(0.95, maxOpacity + 0.04)})`);
+    ctx.fillStyle = gradY;
+    ctx.fillRect(leftX, fadeStartY, rightX - leftX, totalH);
 
-    // 2. 上下邊緣與內部的緩慢飄動厚雲團，讓局部濃霧更自然且完全看不到後方方塊
+    // 2. 霧頂多層放射狀羽化雲團（交錯緩慢漂移，完全消除生硬邊界）
     if (!lowFx) {
-      const innerLeft = leftX + bandW * 0.1;
-      const innerW = bandW * 0.8;
-      const cols = 7;
-      for (let i = 0; i < cols; i++) {
-        const baseT = i / (cols - 1);
-        const drift = Math.sin(this.elapsed * 0.7 + i * 1.9) * 18;
-        const cx = innerLeft + baseT * innerW + drift;
-        const rTop = 30 + (i % 3) * 9;
-        const rBot = 32 + ((i + 1) % 3) * 9;
+      const span = PLATFORM_WIDTH + BLOCK_SIZE * 14;
+      const puffCount = 9;
+      for (let i = 0; i < puffCount; i++) {
+        const dir = i % 2 === 0 ? 1 : -1;
+        const speed = 12 + (i % 3) * 6;
+        const raw = ((i * 137 + this.elapsed * speed * dir) % span + span) % span;
+        const cx = raw - span / 2;
+        const cy = fadeStartY + BLOCK_SIZE * (0.9 + (i % 3) * 0.45) + Math.sin(this.elapsed * 0.6 + i * 1.8) * 10;
+        const r = 95 + (i % 4) * 28;
+        const puffAlpha = visibility * (0.42 + (i % 2) * 0.14);
 
-        ctx.fillStyle = `rgba(232, 238, 245, ${alpha * 0.96})`;
+        const rg = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+        rg.addColorStop(0, `rgba(241, 245, 249, ${puffAlpha})`);
+        rg.addColorStop(0.55, `rgba(226, 232, 240, ${puffAlpha * 0.55})`);
+        rg.addColorStop(1, 'rgba(226, 232, 240, 0)');
+        ctx.fillStyle = rg;
         ctx.beginPath();
-        ctx.arc(cx, topY + 6 + Math.sin(i * 2.1 + this.elapsed) * 4, rTop, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = `rgba(203, 213, 225, ${alpha * 0.96})`;
-        ctx.beginPath();
-        ctx.arc(cx - drift * 0.5, botY - 6 + Math.cos(i * 1.7 + this.elapsed) * 4, rBot, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
       }
     }
