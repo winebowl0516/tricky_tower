@@ -186,14 +186,20 @@
 
             <div id="mp-host-config" class="mp-host-config">
               <div class="mode-tabs mp-mode-tabs">
-                <button class="mp-mode-tab active" data-mp-mode="race" type="button">🏁 競速</button>
+                <button class="mp-mode-tab active" data-mp-mode="rotate" type="button">🏆 輪換</button>
+                <button class="mp-mode-tab" data-mp-mode="race" type="button">🏁 競速</button>
                 <button class="mp-mode-tab" data-mp-mode="survival" type="button">❤️ 生存</button>
                 <button class="mp-mode-tab" data-mp-mode="puzzle" type="button">🧩 益智</button>
               </div>
-              <div id="mp-race-targets" class="race-pills mp-race-pills">
+              <div id="mp-race-targets" class="race-pills mp-race-pills hidden">
                 <button class="mp-race-pill active" data-mp-target="15" type="button">15m</button>
                 <button class="mp-race-pill" data-mp-target="25" type="button">25m</button>
                 <button class="mp-race-pill" data-mp-target="40" type="button">40m</button>
+              </div>
+              <div class="race-pills mp-race-pills" title="率先累積到此獎盃數即奪得總冠軍（第1名+3、第2名+2、第3名+1）">
+                <button class="mp-trophy-pill" data-mp-trophy="6" type="button">🏆 6 盃</button>
+                <button class="mp-trophy-pill active" data-mp-trophy="10" type="button">🏆 10 盃</button>
+                <button class="mp-trophy-pill" data-mp-trophy="15" type="button">🏆 15 盃</button>
               </div>
               <div class="race-pills mp-race-pills">
                 <button class="mp-hazard-pill" data-mp-hazard="off" type="button">🌤️ 無干擾</button>
@@ -261,8 +267,9 @@
 
           <div class="overlay-actions">
             <button id="btn-start" class="btn btn-primary" type="button">開始練習</button>
-            <button id="btn-mp-start" class="btn btn-mp hidden" type="button">開始對戰</button>
-            <button id="btn-mp-back-room" class="btn btn-primary hidden" type="button">回到房間再來一局</button>
+            <button id="btn-mp-start" class="btn btn-mp hidden" type="button">開始錦標賽</button>
+            <button id="btn-mp-next-round" class="btn btn-mp hidden" type="button">進入下一回合</button>
+            <button id="btn-mp-back-room" class="btn btn-secondary hidden" type="button">回到等待室</button>
             <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
             <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換練習模式</button>
             <button id="btn-multiplayer" class="btn btn-mp" type="button">🌐 多人聯機對戰</button>

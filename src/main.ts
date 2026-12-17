@@ -19,7 +19,7 @@ import {
   type BaseBoardId,
   type LeaderboardEntry,
 } from './net/leaderboard';
-import { MultiplayerManager } from './net/MultiplayerManager';
+import { DEFAULT_TARGET_TROPHIES, MultiplayerManager } from './net/MultiplayerManager';
 import {
   decodeCompactSnapshot,
   type MultiplayerMode,
@@ -155,6 +155,7 @@ const inputSeed = getRequiredEl<HTMLInputElement>('input-seed');
 // 按鈕元素
 const btnStart = getRequiredEl<HTMLButtonElement>('btn-start');
 const btnMpStart = getRequiredEl<HTMLButtonElement>('btn-mp-start');
+const btnMpNextRound = getRequiredEl<HTMLButtonElement>('btn-mp-next-round');
 const btnMpBackRoom = getRequiredEl<HTMLButtonElement>('btn-mp-back-room');
 const btnNewSeed = getRequiredEl<HTMLButtonElement>('btn-new-seed');
 const btnMenu = getRequiredEl<HTMLButtonElement>('btn-menu');
@@ -176,6 +177,7 @@ const racePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.race
 const hazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.hazard-pill'));
 const mpModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-mode-tab'));
 const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-race-pill'));
+const mpTrophyPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-trophy-pill'));
 const mpHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-hazard-pill'));
 
 const sound = new SoundEngine();
@@ -397,6 +399,7 @@ function hideAllOverlaySections(): void {
 
   btnStart.classList.add('hidden');
   btnMpStart.classList.add('hidden');
+  btnMpNextRound.classList.add('hidden');
   btnMpBackRoom.classList.add('hidden');
   btnNewSeed.classList.add('hidden');
   btnMenu.classList.add('hidden');
@@ -605,8 +608,8 @@ function showMpRoom(room: RoomData): void {
   overlay.classList.remove('hidden');
   overlayBadge.textContent = mp.isHost() ? '👑 你是房主' : '🌐 等待房主開始';
   overlayBadge.className = 'badge';
-  overlayTitle.textContent = '房間等待室';
-  overlaySubtitle.textContent = '全房將使用相同方塊順序同步開蓋';
+  overlayTitle.textContent = '錦標賽等待室';
+  overlaySubtitle.textContent = '每回合第 1 名 +3🏆、第 2 名 +2🏆、第 3 名 +1🏆';
   overlayDesc.classList.add('hidden');
 
   mpRoomPanel.classList.remove('hidden');
@@ -616,21 +619,31 @@ function showMpRoom(room: RoomData): void {
   mpHostConfig.classList.toggle('hidden', !isHost);
   mpGuestConfig.classList.toggle('hidden', isHost);
 
+  const isRotate = room.rotateModes ?? true;
+  const targetTrophies = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const roomHazard: HazardLevel = room.hazardLevel ?? 'normal';
   if (isHost) {
-    mpModeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mpMode === room.mode));
-    mpRaceTargets.classList.toggle('hidden', room.mode !== 'race');
+    mpModeTabs.forEach((tab) => {
+      const m = tab.dataset.mpMode;
+      const active = isRotate ? m === 'rotate' : m === room.mode;
+      tab.classList.toggle('active', active);
+    });
+    mpRaceTargets.classList.toggle('hidden', isRotate || room.mode !== 'race');
     mpRacePills.forEach((pill) =>
       pill.classList.toggle('active', Number(pill.dataset.mpTarget) === room.raceTargetMeters)
+    );
+    mpTrophyPills.forEach((pill) =>
+      pill.classList.toggle('active', Number(pill.dataset.mpTrophy) === targetTrophies)
     );
     mpHazardPills.forEach((pill) =>
       pill.classList.toggle('active', pill.dataset.mpHazard === roomHazard)
     );
     btnMpStart.classList.remove('hidden');
     const count = room.players ? Object.keys(room.players).length : 0;
-    btnMpStart.textContent = count >= 2 ? `開始對戰（${count} 人）` : '1 人先開局練習';
+    btnMpStart.textContent = count >= 2 ? `開始錦標賽（${count} 人）` : '1 人先開局練習';
   } else {
-    mpGuestConfig.textContent = `模式：${getModeBadgeText(room.mode, room.raceTargetMeters)} · 干擾：${getHazardLabel(roomHazard)}`;
+    const modeText = isRotate ? '🏆 三模式輪換' : getModeBadgeText(room.mode, room.raceTargetMeters);
+    mpGuestConfig.textContent = `${modeText} · 先達 ${targetTrophies}🏆 奪冠 · ${getHazardLabel(roomHazard)}`;
   }
 
   btnMpLeave.classList.remove('hidden');
@@ -643,6 +656,7 @@ function showMpRoom(room: RoomData): void {
 function renderRoomPlayerList(room: RoomData): void {
   const players = getSortedPlayers(room);
   const myUid = mp.getUid();
+  const target = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   roomPlayerCount.textContent = `${players.length} / 4`;
   roomPlayerList.innerHTML = '';
 
@@ -651,7 +665,8 @@ function renderRoomPlayerList(room: RoomData): void {
     if (p.uid === myUid) li.classList.add('is-me');
     const crown = p.uid === room.hostId ? '👑 ' : '';
     const meTag = p.uid === myUid ? '（你）' : '';
-    li.innerHTML = `<span>${escapeHtml(crown + p.name + meTag)}</span><span class="pl-meta">已就緒</span>`;
+    const cups = room.trophies?.[p.uid] ?? 0;
+    li.innerHTML = `<span>${escapeHtml(crown + p.name + meTag)}</span><span class="pl-meta">🏆 ${cups} / ${target}</span>`;
     roomPlayerList.appendChild(li);
   }
 }
@@ -872,9 +887,12 @@ function showMpResult(room: RoomData): void {
   engine.setSoftDrop(false);
 
   const myUid = mp.getUid();
-  const isWinner = room.winnerId === myUid;
+  const target = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
+  const hasChampion = Boolean(room.championId);
+  const isMeTop = hasChampion ? room.championId === myUid : room.winnerId === myUid;
+
   if (!wasResult) {
-    if (isWinner) sound.playVictory();
+    if (isMeTop) sound.playVictory();
     else sound.playGameOver();
   }
 
@@ -885,53 +903,70 @@ function showMpResult(room: RoomData): void {
   resultRanking.classList.remove('hidden');
   resultNewRecord.classList.add('hidden');
 
-  overlayBadge.textContent = isWinner ? '🏆 恭喜奪冠！' : '🌐 本局結束';
-  overlayBadge.className = isWinner ? 'badge badge-win' : 'badge badge-lose';
-  overlayTitle.textContent = isWinner ? '你贏了！' : `${room.winnerName || '對手'} 獲勝！`;
-  overlaySubtitle.textContent = `${getModeBadgeText(room.mode, room.raceTargetMeters)} · 房號 ${room.code}`;
+  if (hasChampion) {
+    overlayBadge.textContent = `👑 錦標賽總冠軍 · 共 ${room.roundId} 回合`;
+    overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge badge-lose';
+    overlayTitle.textContent = isMeTop ? '你奪得總冠軍！' : `${room.championName || '對手'} 奪冠！`;
+    overlaySubtitle.textContent = `率先累積達 ${target} 個獎盃！`;
+  } else {
+    overlayBadge.textContent = `🏆 第 ${room.roundId} 回合結算 · 目標 ${target} 盃`;
+    overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge';
+    overlayTitle.textContent = isMeTop ? '本回合第一名！' : `${room.winnerName || '對手'} 拿下本回合`;
+    overlaySubtitle.textContent = `${getModeBadgeText(room.mode, room.raceTargetMeters)} · 房號 ${room.code}`;
+  }
   overlayDesc.classList.add('hidden');
 
-  // 依冠軍 → 模式指標排序
   const players = getSortedPlayers(room);
-  const snaps = room.snapshots || {};
-  players.sort((a, b) => {
-    if (a.uid === room.winnerId) return -1;
-    if (b.uid === room.winnerId) return 1;
-    const sa = snaps[a.uid];
-    const sb = snaps[b.uid];
-    if (room.mode === 'puzzle') {
-      return (sb?.sc ?? 0) - (sa?.sc ?? 0);
-    }
-    if (room.mode === 'survival') {
-      const la = sa?.st === 2 ? -1 : sa?.l ?? RULES.survivalLives;
-      const lb = sb?.st === 2 ? -1 : sb?.l ?? RULES.survivalLives;
-      if (la !== lb) return lb - la;
-    }
-    return (sb?.bh ?? 0) - (sa?.bh ?? 0);
-  });
+  const trophies = room.trophies || {};
+  const awarded = room.lastAwarded || {};
+  const order = room.lastRoundOrder || [];
+
+  if (hasChampion) {
+    // 總冠軍結算：依總獎盃數降序
+    players.sort((a, b) => {
+      if (a.uid === room.championId) return -1;
+      if (b.uid === room.championId) return 1;
+      const diff = (trophies[b.uid] ?? 0) - (trophies[a.uid] ?? 0);
+      if (diff !== 0) return diff;
+      return order.indexOf(a.uid) - order.indexOf(b.uid);
+    });
+  } else if (order.length > 0) {
+    // 單回合結算：依本回合官方排名順序
+    players.sort((a, b) => {
+      const ia = order.indexOf(a.uid);
+      const ib = order.indexOf(b.uid);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+  }
 
   resultRanking.innerHTML = '';
   players.forEach((p, idx) => {
-    const s = snaps[p.uid];
     const li = document.createElement('li');
-    if (p.uid === room.winnerId) li.classList.add('is-winner');
+    const highlight = hasChampion ? p.uid === room.championId : p.uid === room.winnerId;
+    if (highlight) li.classList.add('is-winner');
     if (p.uid === myUid) li.classList.add('is-me');
     const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
-    const meta =
-      room.mode === 'puzzle'
-        ? `${s?.sc ?? 0} 塊`
-        : room.mode === 'survival'
-          ? `${(s?.bh ?? 0).toFixed(1)}m · ${s?.st === 2 ? '淘汰' : '❤️'.repeat(s?.l ?? RULES.survivalLives)}`
-          : `${(s?.h ?? 0).toFixed(1)}m${p.uid === room.winnerId ? ' · 完賽' : ''}`;
-    li.innerHTML = `<span>${medal} ${escapeHtml(p.name)}${p.uid === myUid ? '（你）' : ''}</span><span class="pl-meta">${meta}</span>`;
+    const gain = awarded[p.uid] ?? 0;
+    const total = trophies[p.uid] ?? 0;
+    const gainHtml =
+      room.awardedRoundId === room.roundId && gain > 0
+        ? `<span class="trophy-delta">+${gain}</span>`
+        : '';
+    li.innerHTML = `<span>${medal} ${escapeHtml(p.name)}${p.uid === myUid ? '（你）' : ''}</span><span class="pl-meta">${gainHtml}<span>🏆 ${total} / ${target}</span></span>`;
     resultRanking.appendChild(li);
   });
 
   if (mp.isHost()) {
+    btnMpNextRound.classList.remove('hidden');
+    btnMpNextRound.textContent = hasChampion
+      ? '開始新錦標賽（歸零重賽）'
+      : `進入第 ${room.roundId + 1} 回合`;
     btnMpBackRoom.classList.remove('hidden');
   } else {
     overlayDesc.classList.remove('hidden');
-    overlayDesc.textContent = '等待房主決定是否回到房間再來一局…';
+    overlayDesc.textContent = hasChampion
+      ? '等待房主開啟新錦標賽或返回等待室…'
+      : '等待房主開始下一回合…';
   }
   btnMpLeave.classList.remove('hidden');
   needsIdleRedraw = true;
@@ -1139,7 +1174,10 @@ function syncHud(): void {
   const inMp = mp.isInRoom();
   const room = mp.getCurrentRoom();
 
-  hudModeBadge.textContent = getModeBadgeText(snap.mode, snap.raceTargetMeters);
+  hudModeBadge.textContent =
+    inMp && room
+      ? `R${room.roundId || 1} · ${getModeBadgeText(snap.mode, snap.raceTargetMeters)}`
+      : getModeBadgeText(snap.mode, snap.raceTargetMeters);
   hudSeedLabel.textContent = inMp ? '房號' : '種子';
   hudSeed.textContent = inMp && room ? room.code : snap.seed;
   hudPlaced.textContent = String(snap.placedCount);
@@ -1279,13 +1317,29 @@ hazardPills.forEach((pill) => {
   });
 });
 
-// 綁定房主聯機模式設定
+// 綁定房主聯機錦標賽設定
 mpModeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
-    const mode = tab.dataset.mpMode as MultiplayerMode | undefined;
+    const raw = tab.dataset.mpMode;
     const room = mp.getCurrentRoom();
-    if (!mode || !room || room.mode === mode) return;
-    void mp.updateRoomConfig(mode, room.raceTargetMeters);
+    if (!raw || !room) return;
+    if (raw === 'rotate') {
+      void mp.updateRoomConfig(
+        room.mode,
+        room.raceTargetMeters,
+        room.hazardLevel ?? 'normal',
+        true,
+        room.targetTrophies ?? DEFAULT_TARGET_TROPHIES
+      );
+    } else {
+      void mp.updateRoomConfig(
+        raw as MultiplayerMode,
+        room.raceTargetMeters,
+        room.hazardLevel ?? 'normal',
+        false,
+        room.targetTrophies ?? DEFAULT_TARGET_TROPHIES
+      );
+    }
   });
 });
 
@@ -1294,7 +1348,28 @@ mpRacePills.forEach((pill) => {
     const target = Number(pill.dataset.mpTarget);
     const room = mp.getCurrentRoom();
     if (!Number.isFinite(target) || !room || room.raceTargetMeters === target) return;
-    void mp.updateRoomConfig(room.mode, target, room.hazardLevel ?? 'normal');
+    void mp.updateRoomConfig(
+      room.mode,
+      target,
+      room.hazardLevel ?? 'normal',
+      false,
+      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES
+    );
+  });
+});
+
+mpTrophyPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const cups = Number(pill.dataset.mpTrophy);
+    const room = mp.getCurrentRoom();
+    if (!Number.isFinite(cups) || !room) return;
+    void mp.updateRoomConfig(
+      room.mode,
+      room.raceTargetMeters,
+      room.hazardLevel ?? 'normal',
+      room.rotateModes ?? true,
+      cups
+    );
   });
 });
 
@@ -1303,7 +1378,13 @@ mpHazardPills.forEach((pill) => {
     const level = pill.dataset.mpHazard as HazardLevel | undefined;
     const room = mp.getCurrentRoom();
     if (!level || !room || (room.hazardLevel ?? 'normal') === level) return;
-    void mp.updateRoomConfig(room.mode, room.raceTargetMeters, level);
+    void mp.updateRoomConfig(
+      room.mode,
+      room.raceTargetMeters,
+      level,
+      room.rotateModes ?? true,
+      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES
+    );
   });
 });
 
@@ -1417,12 +1498,19 @@ btnMpJoin.addEventListener('click', async () => {
 
 btnMpStart.addEventListener('click', () => {
   clearMpError();
-  void mp.startMatch();
+  void mp.startMatch(false);
+});
+
+btnMpNextRound.addEventListener('click', () => {
+  clearMpError();
+  const hasChampion = Boolean(mp.getCurrentRoom()?.championId);
+  void mp.startMatch(hasChampion);
 });
 
 btnMpBackRoom.addEventListener('click', () => {
   clearMpError();
-  void mp.backToLobby();
+  const hasChampion = Boolean(mp.getCurrentRoom()?.championId);
+  void mp.backToLobby(hasChampion);
 });
 
 btnMpLeave.addEventListener('click', async () => {

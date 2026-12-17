@@ -386,6 +386,7 @@ body,
 .race-pill.active,
 .hazard-pill.active,
 .mp-hazard-pill.active,
+.mp-trophy-pill.active,
 .lb-hazard-pill.active {
   border-color: rgba(250, 204, 21, 0.85);
   background: rgba(250, 204, 21, 0.2);
@@ -394,6 +395,7 @@ body,
 
 .hazard-pill,
 .mp-hazard-pill,
+.mp-trophy-pill,
 .lb-hazard-pill {
   padding: 5px 10px;
   border-radius: 999px;
@@ -896,19 +898,20 @@ body,
 }
 
 .mp-mode-tabs {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .mp-mode-tab {
-  padding: 7px 6px;
+  padding: 7px 2px;
   border: none;
   border-radius: 10px;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .mp-mode-tab.active {
@@ -990,6 +993,20 @@ body,
   font-family: 'Fredoka', 'Noto Sans TC', sans-serif;
   font-size: 12.5px;
   color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.trophy-delta {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(74, 222, 128, 0.24);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .mp-error {

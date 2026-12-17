@@ -50,13 +50,29 @@ export interface RoomData {
   mode: MultiplayerMode;
   raceTargetMeters: number;
   hazardLevel?: HazardLevel;
+  /** 是否為錦標賽三模式輪換（競速 → 生存 → 益智） */
+  rotateModes?: boolean;
+  /** 錦標賽奪冠目標獎盃數（預設 10） */
+  targetTrophies?: number;
   seed: string;
   /** 伺服器校正後的開賽時間戳（用於全房同步 3-2-1 倒數） */
   startAt: number;
   /** 回合序號（每次開始遞增，確保各端辨識新的一局） */
   roundId: number;
+  /** 單回合第一名（用來觸發回合結算） */
   winnerId?: string;
   winnerName?: string;
+  /** 已完成頒發獎盃的回合序號（防止重複加分） */
+  awardedRoundId?: number;
+  /** 各玩家累積獎盃數 */
+  trophies?: Record<string, number>;
+  /** 本回合各玩家獲得的獎盃（3 / 2 / 1 / 0） */
+  lastAwarded?: Record<string, number>;
+  /** 本回合排名順序（uid 由第一名排到最後一名） */
+  lastRoundOrder?: string[];
+  /** 整場錦標賽總冠軍 */
+  championId?: string;
+  championName?: string;
   createdAt: number;
   players?: Record<string, RoomPlayer>;
   snapshots?: Record<string, CompactSnapshot>;

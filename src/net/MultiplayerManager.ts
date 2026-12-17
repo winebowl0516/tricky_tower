@@ -8,6 +8,7 @@ import {
   update,
   type Unsubscribe,
 } from 'firebase/database';
+import { RULES } from '../core/constants';
 import { createRandomSeed } from '../core/rng';
 import type { HazardLevel, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
@@ -21,6 +22,15 @@ import {
 const MAX_PLAYERS = 4;
 const PUBLISH_INTERVAL_MS = 110;
 const COUNTDOWN_MS = 3200;
+export const DEFAULT_TARGET_TROPHIES = 10;
+
+/** 錦標賽模式輪換順序（每 4 場一循環） */
+const ROTATION_SCHEDULE: readonly { mode: MultiplayerMode; raceTargetMeters: number }[] = [
+  { mode: 'race', raceTargetMeters: 15 },
+  { mode: 'survival', raceTargetMeters: 15 },
+  { mode: 'puzzle', raceTargetMeters: 15 },
+  { mode: 'race', raceTargetMeters: 25 },
+];
 
 export interface MultiplayerCallbacks {
   onRoomUpdate: (room: RoomData | null) => void;
@@ -51,6 +61,8 @@ export class MultiplayerManager {
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
   private lastPublishedLives = -1;
+  /** 房主本地鎖，避免在非同步寫入完成前對同一回合重複頒獎 */
+  private localAwardedRoundId = -1;
 
   constructor(callbacks: MultiplayerCallbacks) {
     this.callbacks = callbacks;
@@ -93,7 +105,9 @@ export class MultiplayerManager {
     nickname: string,
     mode: MultiplayerMode,
     raceTargetMeters: number,
-    hazardLevel: HazardLevel = 'normal'
+    hazardLevel: HazardLevel = 'normal',
+    rotateModes = true,
+    targetTrophies = DEFAULT_TARGET_TROPHIES
   ): Promise<boolean> {
     try {
       const user = await ensureSignedIn();
@@ -120,12 +134,16 @@ export class MultiplayerManager {
         code,
         hostId: user.uid,
         status: 'waiting',
-        mode,
-        raceTargetMeters,
+        mode: rotateModes ? ROTATION_SCHEDULE[0].mode : mode,
+        raceTargetMeters: rotateModes ? ROTATION_SCHEDULE[0].raceTargetMeters : raceTargetMeters,
         hazardLevel,
+        rotateModes,
+        targetTrophies,
         seed: createRandomSeed(),
         startAt: 0,
         roundId: 0,
+        awardedRoundId: 0,
+        trophies: { [user.uid]: 0 },
         createdAt: this.getServerNow(),
         players: {
           [user.uid]: player,
@@ -192,36 +210,70 @@ export class MultiplayerManager {
   async updateRoomConfig(
     mode: MultiplayerMode,
     raceTargetMeters: number,
-    hazardLevel?: HazardLevel
+    hazardLevel?: HazardLevel,
+    rotateModes?: boolean,
+    targetTrophies?: number
   ): Promise<void> {
     if (!this.isHost() || !this.currentCode) return;
     if (this.currentRoom?.status !== 'waiting') return;
     try {
-      const payload: { mode: MultiplayerMode; raceTargetMeters: number; hazardLevel?: HazardLevel } = {
+      const payload: Record<string, unknown> = {
         mode,
         raceTargetMeters,
       };
-      if (hazardLevel) payload.hazardLevel = hazardLevel;
+      if (hazardLevel !== undefined) payload.hazardLevel = hazardLevel;
+      if (rotateModes !== undefined) payload.rotateModes = rotateModes;
+      if (targetTrophies !== undefined) payload.targetTrophies = targetTrophies;
       await update(ref(db, `rooms/${this.currentCode}`), payload);
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '更新房間模式失敗'));
     }
   }
 
-  async startMatch(): Promise<void> {
+  /**
+   * 開始新的一回合。
+   * @param resetTournament 若為 true 則將所有人的獎盃歸零，開啟全新錦標賽。
+   */
+  async startMatch(resetTournament = false): Promise<void> {
     if (!this.isHost() || !this.currentCode || !this.currentRoom) return;
     try {
+      const room = this.currentRoom;
+      const nextRoundId = (room.roundId || 0) + 1;
+      const isFresh = resetTournament || Boolean(room.championId) || (room.roundId || 0) === 0;
+      const rotate = room.rotateModes ?? true;
+
+      let nextMode: MultiplayerMode = room.mode;
+      let nextTarget = room.raceTargetMeters;
+      if (rotate) {
+        const slot = ROTATION_SCHEDULE[(nextRoundId - 1) % ROTATION_SCHEDULE.length];
+        nextMode = slot.mode;
+        nextTarget = slot.raceTargetMeters;
+      }
+
+      const nextTrophies: Record<string, number> = {};
+      const playerIds = room.players ? Object.keys(room.players) : [];
+      for (const id of playerIds) {
+        nextTrophies[id] = isFresh ? 0 : room.trophies?.[id] ?? 0;
+      }
+
       this.lastPublishAt = 0;
       this.lastPublishedStatus = null;
       this.lastPublishedLives = -1;
 
       await update(ref(db, `rooms/${this.currentCode}`), {
         status: 'playing',
+        mode: nextMode,
+        raceTargetMeters: nextTarget,
         seed: createRandomSeed(),
         startAt: this.getServerNow() + COUNTDOWN_MS,
-        roundId: (this.currentRoom.roundId || 0) + 1,
+        roundId: nextRoundId,
+        trophies: nextTrophies,
         winnerId: null,
         winnerName: null,
+        lastAwarded: null,
+        lastRoundOrder: null,
+        championId: isFresh ? null : room.championId ?? null,
+        championName: isFresh ? null : room.championName ?? null,
         snapshots: null,
       });
     } catch (err) {
@@ -229,14 +281,27 @@ export class MultiplayerManager {
     }
   }
 
-  async backToLobby(): Promise<void> {
-    if (!this.isHost() || !this.currentCode) return;
+  async backToLobby(resetTournament = false): Promise<void> {
+    if (!this.isHost() || !this.currentCode || !this.currentRoom) return;
     try {
+      const room = this.currentRoom;
+      const clearScores = resetTournament || Boolean(room.championId);
+      const nextTrophies: Record<string, number> = {};
+      const playerIds = room.players ? Object.keys(room.players) : [];
+      for (const id of playerIds) {
+        nextTrophies[id] = clearScores ? 0 : room.trophies?.[id] ?? 0;
+      }
+
       await update(ref(db, `rooms/${this.currentCode}`), {
         status: 'waiting',
         startAt: 0,
+        trophies: nextTrophies,
         winnerId: null,
         winnerName: null,
+        lastAwarded: null,
+        lastRoundOrder: null,
+        championId: null,
+        championName: null,
         snapshots: null,
       });
     } catch (err) {
@@ -293,6 +358,7 @@ export class MultiplayerManager {
     this.lastPublishAt = 0;
     this.lastPublishedStatus = null;
     this.lastPublishedLives = -1;
+    this.localAwardedRoundId = -1;
 
     if (code && uid) {
       try {
@@ -336,7 +402,7 @@ export class MultiplayerManager {
         }
         const room = snap.val() as RoomData;
         this.currentRoom = room;
-        this.checkHostSurvivalWinner(room);
+        this.checkHostRoundResolution(room);
         this.callbacks.onRoomUpdate(room);
       },
       (err) => {
@@ -345,70 +411,128 @@ export class MultiplayerManager {
     );
   }
 
-  /** 生存／益智模式由房主負責檢查勝負並寫入冠軍 */
-  private checkHostSurvivalWinner(room: RoomData): void {
+  /** 房主負責：1) 判定生存／益智回合結束 2) 在回合結束後頒發錦標賽獎盃（3 / 2 / 1 / 0）與總冠軍 */
+  private checkHostRoundResolution(room: RoomData): void {
     if (!this.isHost() || room.status !== 'playing') return;
-    if (room.mode !== 'survival' && room.mode !== 'puzzle') return;
-    if (room.winnerId) return;
 
     const players = room.players ? Object.values(room.players) : [];
     if (players.length === 0) return;
-
     const snaps = room.snapshots || {};
-    const lostIds = new Set<string>();
-    const alive: RoomPlayer[] = [];
 
-    for (const p of players) {
-      const s = snaps[p.uid];
-      if (s && s.st === 2) lostIds.add(p.uid);
-      else alive.push(p);
-    }
+    let winnerId = room.winnerId;
+    let winnerName = room.winnerName;
 
-    if (room.mode === 'puzzle') {
-      // 益智模式：等全房所有玩家都鎖定結束後，比誰安全放入最多方塊
-      if (alive.length > 0) return;
-      let bestPlayer = players[0];
-      let bestScore = -1;
+    // 1. 生存與益智模式尚未分出勝負時，由房主判定
+    if (!winnerId && (room.mode === 'survival' || room.mode === 'puzzle')) {
+      const lostIds = new Set<string>();
+      const alive: RoomPlayer[] = [];
       for (const p of players) {
-        const sc = snaps[p.uid]?.sc ?? 0;
-        if (sc > bestScore) {
-          bestScore = sc;
-          bestPlayer = p;
+        const s = snaps[p.uid];
+        if (s && s.st === 2) lostIds.add(p.uid);
+        else alive.push(p);
+      }
+
+      if (room.mode === 'puzzle') {
+        if (alive.length === 0) {
+          let best = players[0];
+          let bestScore = -1;
+          for (const p of players) {
+            const sc = snaps[p.uid]?.sc ?? 0;
+            if (sc > bestScore) {
+              bestScore = sc;
+              best = p;
+            }
+          }
+          winnerId = best.uid;
+          winnerName = best.name;
+        }
+      } else {
+        // 生存模式
+        if (players.length >= 2 && alive.length === 1 && lostIds.size >= 1) {
+          winnerId = alive[0].uid;
+          winnerName = alive[0].name;
+        } else if (alive.length === 0) {
+          let best = players[0];
+          let bestH = -1;
+          for (const p of players) {
+            const h = snaps[p.uid]?.bh ?? 0;
+            if (h > bestH) {
+              bestH = h;
+              best = p;
+            }
+          }
+          winnerId = best.uid;
+          winnerName = best.name;
         }
       }
-      void update(ref(db, `rooms/${room.code}`), {
-        winnerId: bestPlayer.uid,
-        winnerName: bestPlayer.name,
-      });
-      return;
     }
 
-    // 生存模式：多人對戰時只剩 1 位生還者
-    if (players.length >= 2 && alive.length === 1 && lostIds.size >= 1) {
-      const winner = alive[0];
-      void update(ref(db, `rooms/${room.code}`), {
-        winnerId: winner.uid,
-        winnerName: winner.name,
-      });
+    if (!winnerId) return;
+
+    // 2. 尚未為本回合頒發獎盃時，計算名次並原子寫入獎盃與總冠軍
+    if (room.awardedRoundId === room.roundId || this.localAwardedRoundId === room.roundId) {
       return;
     }
+    this.localAwardedRoundId = room.roundId;
 
-    // 全員都淘汰（含單人開房測試）：取最高高度者
-    if (alive.length === 0) {
-      let bestPlayer = players[0];
-      let bestH = -1;
-      for (const p of players) {
-        const h = snaps[p.uid]?.bh ?? 0;
-        if (h > bestH) {
-          bestH = h;
-          bestPlayer = p;
-        }
+    const ranked = [...players].sort((a, b) => {
+      if (a.uid === winnerId) return -1;
+      if (b.uid === winnerId) return 1;
+      const sa = snaps[a.uid];
+      const sb = snaps[b.uid];
+      if (room.mode === 'puzzle') {
+        return (sb?.sc ?? 0) - (sa?.sc ?? 0);
       }
-      void update(ref(db, `rooms/${room.code}`), {
-        winnerId: bestPlayer.uid,
-        winnerName: bestPlayer.name,
-      });
+      if (room.mode === 'survival') {
+        const la = sa?.st === 2 ? -1 : sa?.l ?? RULES.survivalLives;
+        const lb = sb?.st === 2 ? -1 : sb?.l ?? RULES.survivalLives;
+        if (la !== lb) return lb - la;
+      }
+      return (sb?.bh ?? sb?.h ?? 0) - (sa?.bh ?? sa?.h ?? 0);
+    });
+
+    const nextTrophies: Record<string, number> = { ...(room.trophies || {}) };
+    const lastAwarded: Record<string, number> = {};
+    const lastRoundOrder: string[] = [];
+
+    ranked.forEach((p, idx) => {
+      // 第一名 +3、第二名 +2、第三名 +1、第四名 +0
+      const award = Math.max(0, 3 - idx);
+      lastAwarded[p.uid] = award;
+      lastRoundOrder.push(p.uid);
+      nextTrophies[p.uid] = (nextTrophies[p.uid] ?? 0) + award;
+    });
+
+    const target = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
+    let championId: string | null = null;
+    let championName: string | null = null;
+
+    // 檢查是否有人達到目標獎盃數（同分以本回合名次較前者勝出）
+    let bestTrophy = target - 1;
+    for (const p of ranked) {
+      const total = nextTrophies[p.uid] ?? 0;
+      if (total >= target && total > bestTrophy) {
+        bestTrophy = total;
+        championId = p.uid;
+        championName = p.name;
+      }
     }
+
+    const finalWinnerName =
+      winnerName || players.find((p) => p.uid === winnerId)?.name || '玩家';
+
+    void update(ref(db, `rooms/${room.code}`), {
+      winnerId,
+      winnerName: finalWinnerName,
+      awardedRoundId: room.roundId,
+      trophies: nextTrophies,
+      lastAwarded,
+      lastRoundOrder,
+      championId,
+      championName,
+    }).catch(() => {
+      this.localAwardedRoundId = -1;
+    });
   }
 
   private sanitizeName(raw: string): string {
