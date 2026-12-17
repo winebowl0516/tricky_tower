@@ -47,6 +47,16 @@ export const PHYSICS = {
   stableAngularSpeed: 0.03,
 } as const;
 
+/** 遊戲模式規則常數 */
+export const RULES = {
+  /** 競速模式可選目標高度（公尺） */
+  raceTargets: [15, 25, 40] as const,
+  /** 競速模式達標後需穩定撐住的秒數 */
+  raceHoldSeconds: 2.0,
+  /** 生存模式初始愛心數 */
+  survivalLives: 3,
+} as const;
+
 /** 空中操控速度（像素 / 秒） */
 export const CONTROL = {
   normalFallSpeed: 108,

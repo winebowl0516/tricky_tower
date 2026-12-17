@@ -20,18 +20,26 @@
       <header class="hud-top">
         <div class="stat-group">
           <div class="stat-card stat-primary">
-            <span class="stat-label">目前高度</span>
-            <span class="stat-value"><strong id="hud-height">0.0</strong><small>m</small></span>
+            <span id="hud-height-label" class="stat-label">目前高度</span>
+            <span class="stat-value"><strong id="hud-height">0.0</strong><small id="hud-height-unit">m</small></span>
           </div>
-          <div class="stat-card">
-            <span class="stat-label">最高紀錄</span>
-            <span class="stat-value"><strong id="hud-best">0.0</strong><small>m</small></span>
+          <div id="card-timer" class="stat-card">
+            <span class="stat-label">經過時間</span>
+            <span class="stat-value stat-mono"><strong id="hud-timer">00:00.0</strong></span>
+          </div>
+          <div id="card-lives" class="stat-card stat-warn hidden">
+            <span class="stat-label">剩餘生命</span>
+            <span class="stat-value stat-hearts" id="hud-lives">❤️❤️❤️</span>
+          </div>
+          <div id="card-best" class="stat-card">
+            <span id="hud-best-label" class="stat-label">最佳紀錄</span>
+            <span class="stat-value stat-mono"><strong id="hud-best">--</strong><small id="hud-best-unit"></small></span>
           </div>
           <div class="stat-card">
             <span class="stat-label">已放方塊</span>
             <span class="stat-value"><strong id="hud-placed">0</strong></span>
           </div>
-          <div class="stat-card stat-warn">
+          <div id="card-dropped" class="stat-card stat-warn">
             <span class="stat-label">掉落失誤</span>
             <span class="stat-value"><strong id="hud-dropped">0</strong></span>
           </div>
@@ -50,6 +58,9 @@
             <button id="btn-guides" class="icon-btn active" type="button" title="切換輔助線" aria-label="切換輔助線">
               📐
             </button>
+            <button id="btn-lowfx" class="icon-btn" type="button" title="切換省效能模式（關閉毛玻璃與陰影）" aria-label="切換省效能模式">
+              ⚡
+            </button>
             <button id="btn-pause" class="icon-btn" type="button" title="暫停 (P)" aria-label="暫停">
               ⏸️
             </button>
@@ -63,11 +74,12 @@
       <!-- 左下角輕量操作提示與種子資訊 -->
       <aside class="hud-bottom-left">
         <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序（供未來聯機同步使用）">
+          <span id="hud-mode-badge" class="mode-tag">🏁 競速 15m</span>
           <span>種子</span>
           <code id="hud-seed">------</code>
         </div>
         <div class="controls-hint">
-          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 半格移動</span>
+          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 半格移動／微推</span>
           <span><kbd>↑</kbd><kbd>W</kbd> / <kbd>Z</kbd><kbd>Q</kbd> 旋轉</span>
           <span><kbd>↓</kbd><kbd>S</kbd> 加速</span>
           <span><kbd>Space</kbd> 急墜</span>
@@ -75,31 +87,72 @@
         </div>
       </aside>
 
-      <!-- 暫停／開始覆蓋層 -->
+      <!-- 開始／暫停／結算覆蓋層 -->
       <div id="overlay" class="overlay">
         <div class="overlay-card">
-          <div class="badge">單人練習版 · Phase 1</div>
-          <h1 class="title">TRICKY TOWER</h1>
-          <p class="subtitle">物理疊高塔 · 奇巧高塔</p>
+          <div id="overlay-badge" class="badge">單人挑戰 · Phase 1.5</div>
+          <h1 id="overlay-title" class="title">TRICKY TOWER</h1>
+          <p id="overlay-subtitle" class="subtitle">物理疊高塔 · 奇巧高塔</p>
+
+          <!-- 模式選擇器（開始選單顯示） -->
+          <div id="mode-selector" class="mode-selector">
+            <div class="mode-tabs" role="tablist" aria-label="選擇遊戲模式">
+              <button class="mode-tab active" data-mode="race" type="button" role="tab">🏁 競速</button>
+              <button class="mode-tab" data-mode="survival" type="button" role="tab">❤️ 生存</button>
+              <button class="mode-tab" data-mode="endless" type="button" role="tab">♾️ 無盡</button>
+            </div>
+
+            <div id="race-target-row" class="race-targets">
+              <span class="race-label">目標高度</span>
+              <div class="race-pills">
+                <button class="race-pill active" data-target="15" type="button">15m</button>
+                <button class="race-pill" data-target="25" type="button">25m</button>
+                <button class="race-pill" data-target="40" type="button">40m</button>
+              </div>
+            </div>
+
+            <div id="mode-record" class="mode-record">最佳通關：尚無紀錄</div>
+          </div>
+
+          <!-- 結算數據（勝負結束時顯示） -->
+          <div id="result-panel" class="result-panel hidden">
+            <div id="result-new-record" class="new-record-pill hidden">✨ NEW RECORD!</div>
+            <div class="result-grid">
+              <div class="result-item">
+                <span id="res-1-label">通關時間</span>
+                <strong id="res-1-val">00:00.0</strong>
+              </div>
+              <div class="result-item">
+                <span id="res-2-label">最高高度</span>
+                <strong id="res-2-val">0.0m</strong>
+              </div>
+              <div class="result-item">
+                <span id="res-3-label">已放方塊</span>
+                <strong id="res-3-val">0</strong>
+              </div>
+            </div>
+          </div>
+
           <p id="overlay-desc" class="desc">
-            疊起你的魔法石塔！方塊落地後會交由真實物理引擎接管，小心重心偏移，越蓋越高就能看見黃昏與星空。
+            最先將高塔穩定疊過終點線並撐住 2 秒即過關！挑戰你的最快紀錄。
           </p>
 
           <div class="overlay-actions">
-            <button id="btn-start" class="btn btn-primary" type="button">開始蓋塔</button>
+            <button id="btn-start" class="btn btn-primary" type="button">開始挑戰</button>
             <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
+            <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換遊戲模式</button>
             <button
               id="btn-multiplayer"
               class="btn btn-disabled"
               type="button"
               disabled
-              title="第二階段將串接 Firebase Realtime Database / Firestore 實現線上對戰"
+              title="第二階段將串接 Firebase Realtime Database 實現線上對戰"
             >
               多人聯機（第二階段 · Firebase）
             </button>
           </div>
 
-          <div class="overlay-seed-row">
+          <div id="overlay-seed-row" class="overlay-seed-row">
             <label for="input-seed">方塊種子（選填）</label>
             <input id="input-seed" type="text" maxlength="16" placeholder="留空則隨機產生" />
           </div>

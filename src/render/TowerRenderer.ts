@@ -38,6 +38,7 @@ interface Star {
 
 export interface RenderOptions {
   showGuides: boolean;
+  lowFx: boolean;
 }
 
 /**
@@ -54,6 +55,7 @@ export class TowerRenderer {
   private width = 800;
   private height = 600;
   private dpr = 1;
+  private lowFx = false;
   private elapsed = 0;
   private shakeIntensity = 0;
 
@@ -85,9 +87,15 @@ export class TowerRenderer {
     this.resize();
   }
 
+  setLowFx(lowFx: boolean): void {
+    if (this.lowFx === lowFx) return;
+    this.lowFx = lowFx;
+    this.resize();
+  }
+
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = this.lowFx ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     this.width = Math.max(320, rect.width || window.innerWidth);
     this.height = Math.max(400, rect.height || window.innerHeight);
     this.canvas.width = Math.round(this.width * this.dpr);
@@ -97,7 +105,7 @@ export class TowerRenderer {
 
   /** 在方塊落地處噴出柔和石粉粒子 */
   emitLandingDust(x: number, y: number, hard: boolean): void {
-    const count = hard ? 16 : 8;
+    const count = this.lowFx ? (hard ? 5 : 2) : hard ? 16 : 8;
     for (let i = 0; i < count; i++) {
       const angle = Math.PI + (Math.random() - 0.5) * Math.PI * 0.9;
       const speed = (hard ? 75 : 42) + Math.random() * (hard ? 110 : 55);
@@ -143,7 +151,7 @@ export class TowerRenderer {
     ctx.save();
 
     // 1. 動態漸層天空（隨塔高從蔚藍 → 黃昏 → 星空）
-    this.drawSky(ctx, snapshot.heightMeters);
+    this.drawSky(ctx, snapshot.heightMeters, options.lowFx);
 
     // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或矮螢幕都有舒適的 15.5 格垂直視野
     const desiredWorldWidth = BLOCK_SIZE * 14.0;
@@ -178,8 +186,11 @@ export class TowerRenderer {
     // 5. 城堡石造底座
     this.drawPlatform(ctx, options.showGuides, snapshot.towerCenterOfMassX);
 
-    // 6. 最高紀錄與目前有效高度線
+    // 6. 最高紀錄、目前有效高度線與競速模式終點線
     this.drawHeightLines(ctx, snapshot);
+    if (snapshot.mode === 'race') {
+      this.drawRaceFinishLine(ctx, snapshot);
+    }
 
     // 7. 空中方塊的落點輔助線
     if (options.showGuides && snapshot.active) {
@@ -188,7 +199,7 @@ export class TowerRenderer {
 
     // 8. 已堆疊的物理方塊
     for (const piece of snapshot.stacked) {
-      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable);
+      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable, false, options.lowFx);
     }
 
     // 9. 正在空中操控的方塊
@@ -201,7 +212,8 @@ export class TowerRenderer {
         snapshot.active.angle,
         0.96,
         false,
-        true
+        true,
+        options.lowFx
       );
     }
 
@@ -260,7 +272,7 @@ export class TowerRenderer {
     }
   }
 
-  private drawSky(ctx: CanvasRenderingContext2D, heightMeters: number): void {
+  private drawSky(ctx: CanvasRenderingContext2D, heightMeters: number, lowFx: boolean): void {
     // 0m = 清爽白晝, 18m = 金橘黃昏, 38m+ = 深紫星空
     const tSunset = clamp01(heightMeters / 18);
     const tNight = clamp01((heightMeters - 18) / 22);
@@ -288,19 +300,26 @@ export class TowerRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // 太陽／月亮光暈
+    // 太陽／月亮光暈（省效能模式改為簡潔實心圓）
     const sunAlpha = clamp01(1 - tNight * 0.9);
     if (sunAlpha > 0.02) {
       const sunX = this.width * 0.18;
       const sunY = this.height * (0.22 + tSunset * 0.25);
-      const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 150);
-      glow.addColorStop(0, `rgba(255, 250, 214, ${0.85 * sunAlpha})`);
-      glow.addColorStop(0.35, `rgba(255, 226, 156, ${0.3 * sunAlpha})`);
-      glow.addColorStop(1, 'rgba(255, 226, 156, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, 150, 0, Math.PI * 2);
-      ctx.fill();
+      if (lowFx) {
+        ctx.fillStyle = `rgba(255, 248, 200, ${0.42 * sunAlpha})`;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 52, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 150);
+        glow.addColorStop(0, `rgba(255, 250, 214, ${0.85 * sunAlpha})`);
+        glow.addColorStop(0.35, `rgba(255, 226, 156, ${0.3 * sunAlpha})`);
+        glow.addColorStop(1, 'rgba(255, 226, 156, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 150, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 星空（超過約 14m 漸漸浮現）
@@ -517,6 +536,81 @@ export class TowerRenderer {
     }
   }
 
+  /** 繪製競速模式的黑白棋盤終點線與達標倒數進度條 */
+  private drawRaceFinishLine(ctx: CanvasRenderingContext2D, snapshot: TowerSnapshot): void {
+    const goalY = -snapshot.raceTargetMeters * PIXELS_PER_METER;
+    const left = -PLATFORM_HALF_WIDTH - 150;
+    const right = PLATFORM_HALF_WIDTH + 150;
+    const width = right - left;
+    const bandH = 12;
+    const cell = 12;
+    const isHolding = snapshot.raceHoldSeconds > 0;
+    const ratio = clamp01(snapshot.raceHoldSeconds / Math.max(0.1, snapshot.raceHoldRequired));
+
+    ctx.save();
+
+    // 達標時發出金色脈衝光帶
+    if (isHolding) {
+      const pulse = 0.28 + 0.18 * Math.sin(this.elapsed * 10);
+      ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
+      ctx.fillRect(left, goalY - 18, width, 36);
+    }
+
+    // 黑白棋盤終點帶
+    ctx.globalAlpha = isHolding ? 0.98 : 0.78;
+    const cols = Math.ceil(width / cell);
+    for (let i = 0; i < cols; i++) {
+      const x = left + i * cell;
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#0f172a';
+      ctx.fillRect(x, goalY - bandH / 2, cell, bandH / 2);
+      ctx.fillStyle = i % 2 === 0 ? '#0f172a' : '#ffffff';
+      ctx.fillRect(x, goalY, cell, bandH / 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // 上下金色邊線
+    ctx.strokeStyle = isHolding ? '#facc15' : 'rgba(250, 204, 21, 0.8)';
+    ctx.lineWidth = isHolding ? 3 : 2;
+    ctx.beginPath();
+    ctx.moveTo(left, goalY - bandH / 2);
+    ctx.lineTo(right, goalY - bandH / 2);
+    ctx.moveTo(left, goalY + bandH / 2);
+    ctx.lineTo(right, goalY + bandH / 2);
+    ctx.stroke();
+
+    // 左側 GOAL 標籤
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 14px "Fredoka", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`🏁 ${snapshot.raceTargetMeters}m`, left - 8, goalY);
+
+    // 達標時在終點線正上方顯示倒數進度條
+    if (isHolding) {
+      const barW = 190;
+      const barH = 12;
+      const barX = -barW / 2;
+      const barY = goalY - 34;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+      roundRect(ctx, barX, barY, barW, barH, 6);
+      ctx.fill();
+
+      ctx.fillStyle = '#4ade80';
+      roundRect(ctx, barX + 2, barY + 2, (barW - 4) * ratio, barH - 4, 4);
+      ctx.fill();
+
+      const leftSec = Math.max(0, snapshot.raceHoldRequired - snapshot.raceHoldSeconds).toFixed(1);
+      ctx.fillStyle = '#fef9c3';
+      ctx.font = '700 13px "Fredoka", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`保持穩定！${leftSec}s`, 0, barY - 4);
+    }
+
+    ctx.restore();
+  }
+
   private drawActiveGuides(
     ctx: CanvasRenderingContext2D,
     active: NonNullable<TowerSnapshot['active']>
@@ -560,7 +654,8 @@ export class TowerRenderer {
     angle: number,
     alpha: number,
     isMoving: boolean,
-    isActive = false
+    isActive = false,
+    lowFx = false
   ): void {
     const palette = PIECE_PALETTES[kind];
     const cells = PIECE_CELLS[kind];
@@ -570,10 +665,12 @@ export class TowerRenderer {
     ctx.rotate(angle);
     ctx.globalAlpha = alpha;
 
-    // 輕微投影增加立體層次
-    ctx.shadowColor = isActive ? 'rgba(255, 255, 255, 0.35)' : 'rgba(15, 23, 42, 0.25)';
-    ctx.shadowBlur = isActive ? 14 : 6;
-    ctx.shadowOffsetY = isActive ? 0 : 3;
+    // 輕微投影增加立體層次（省效能模式關閉 shadowBlur 大幅降低 GPU 負擔）
+    if (!lowFx) {
+      ctx.shadowColor = isActive ? 'rgba(255, 255, 255, 0.35)' : 'rgba(15, 23, 42, 0.25)';
+      ctx.shadowBlur = isActive ? 14 : 6;
+      ctx.shadowOffsetY = isActive ? 0 : 3;
+    }
 
     for (const cell of cells) {
       drawStyledCell(ctx, cell.x * BLOCK_SIZE, cell.y * BLOCK_SIZE, BLOCK_SIZE, palette, isMoving);

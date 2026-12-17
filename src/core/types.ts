@@ -1,6 +1,21 @@
 /** 經典七種四格方塊類型 */
 export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L';
 
+/** 遊戲模式：競速、生存、無盡練習 */
+export type GameMode = 'race' | 'survival' | 'endless';
+
+/** 單局勝負狀態 */
+export type RoundStatus = 'playing' | 'won' | 'lost';
+
+/** 單局規則設定 */
+export interface GameConfig {
+  mode: GameMode;
+  /** 競速模式目標高度（公尺） */
+  raceTargetMeters: number;
+  /** 生存模式最大愛心數 */
+  maxLives: number;
+}
+
 /** 相對於質心的方格座標（單位：格） */
 export interface GridCell {
   x: number;
@@ -40,6 +55,20 @@ export interface ActivePieceSnapshot {
 /** 整座塔的唯讀狀態快照（渲染器與未來 Firebase 同步皆使用此格式） */
 export interface TowerSnapshot {
   seed: string;
+  mode: GameMode;
+  status: RoundStatus;
+  /** 本局經過秒數 */
+  elapsedSeconds: number;
+  /** 競速模式目標高度（公尺） */
+  raceTargetMeters: number;
+  /** 競速模式目前穩定撐在終點線上的累積秒數 */
+  raceHoldSeconds: number;
+  /** 競速模式達標所需撐住的總秒數 */
+  raceHoldRequired: number;
+  /** 生存模式剩餘愛心 */
+  lives: number;
+  /** 生存模式最大愛心 */
+  maxLives: number;
   stacked: PieceSnapshot[];
   active: ActivePieceSnapshot | null;
   nextKind: PieceKind;
@@ -66,4 +95,6 @@ export interface TowerEvents {
   onLand?: (info: { x: number; y: number; kind: PieceKind; hard: boolean }) => void;
   onDrop?: (info: { x: number; kind: PieceKind }) => void;
   onNewBest?: (heightMeters: number) => void;
+  onHoldTick?: (secondsLeft: number) => void;
+  onRoundEnd?: (result: { status: 'won' | 'lost'; snapshot: TowerSnapshot }) => void;
 }

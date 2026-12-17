@@ -9,13 +9,16 @@ import {
   PLATFORM_HEIGHT,
   PLATFORM_WIDTH,
   PLAYFIELD_HALF_WIDTH,
+  RULES,
 } from './constants';
 import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_COLLIDERS } from './pieces';
 import { createRandomSeed, PieceBag } from './rng';
 import type {
   ActivePieceSnapshot,
+  GameConfig,
   PieceKind,
   PieceSnapshot,
+  RoundStatus,
   TowerEvents,
   TowerSnapshot,
 } from './types';
@@ -74,6 +77,12 @@ export class TowerEngine {
   private readonly events: TowerEvents;
 
   private seed: string;
+  private config: GameConfig;
+  private status: RoundStatus = 'playing';
+  private elapsedSeconds = 0;
+  private raceHoldSeconds = 0;
+  private lastHoldTickSec = -1;
+  private lives: number;
   private bag: PieceBag;
   private nextId = 1;
   private stacked: StackedPiece[] = [];
@@ -95,9 +104,15 @@ export class TowerEngine {
   private droppedCount = 0;
   private lastAnnouncedBest = 0;
 
-  constructor(seed?: string, events: TowerEvents = {}) {
+  constructor(seed?: string, events: TowerEvents = {}, config?: Partial<GameConfig>) {
     this.seed = seed && seed.trim().length > 0 ? seed.trim().toUpperCase() : createRandomSeed();
     this.events = events;
+    this.config = {
+      mode: config?.mode ?? 'race',
+      raceTargetMeters: config?.raceTargetMeters ?? RULES.raceTargets[0],
+      maxLives: config?.maxLives ?? RULES.survivalLives,
+    };
+    this.lives = this.config.maxLives;
     this.bag = new PieceBag(this.seed);
 
     this.engine = Matter.Engine.create({
@@ -138,8 +153,8 @@ export class TowerEngine {
     this.spawnNextPiece();
   }
 
-  /** 重新開始本局（可指定新種子；省略則沿用目前種子） */
-  reset(newSeed?: string): void {
+  /** 重新開始本局（可指定新種子與規則設定；省略則沿用目前設定） */
+  reset(newSeed?: string, newConfig?: Partial<GameConfig>): void {
     for (const item of this.stacked) {
       Matter.Composite.remove(this.world, item.body);
     }
@@ -148,6 +163,10 @@ export class TowerEngine {
     this.spawnTimer = 0;
     this.nextId = 1;
     this.softDropHeld = false;
+    this.status = 'playing';
+    this.elapsedSeconds = 0;
+    this.raceHoldSeconds = 0;
+    this.lastHoldTickSec = -1;
     this.heightMeters = 0;
     this.bestHeightMeters = 0;
     this.highestStableY = 0;
@@ -159,6 +178,15 @@ export class TowerEngine {
     this.droppedCount = 0;
     this.lastAnnouncedBest = 0;
 
+    if (newConfig) {
+      this.config = {
+        mode: newConfig.mode ?? this.config.mode,
+        raceTargetMeters: newConfig.raceTargetMeters ?? this.config.raceTargetMeters,
+        maxLives: newConfig.maxLives ?? this.config.maxLives,
+      };
+    }
+    this.lives = this.config.maxLives;
+
     if (newSeed !== undefined) {
       this.seed = newSeed.trim().length > 0 ? newSeed.trim().toUpperCase() : createRandomSeed();
     }
@@ -166,6 +194,10 @@ export class TowerEngine {
     Matter.Engine.clear(this.engine);
 
     this.spawnNextPiece();
+  }
+
+  getConfig(): GameConfig {
+    return { ...this.config };
   }
 
   getSeed(): string {
@@ -276,13 +308,16 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 更新空中方塊
-    this.updateActivePiece(dt);
+    // 1. 進行中才計時與更新空中方塊
+    if (this.status === 'playing') {
+      this.elapsedSeconds += dt;
+      this.updateActivePiece(dt);
+    }
 
     // 2. 推進 Matter.js 物理世界（交給原生休眠機制處理靜止，不人為介入速度阻尼）
     Matter.Engine.update(this.engine, dt * 1000);
 
-    // 3. 更新穩定度、高度、鏡頭焦點與移除掉落方塊
+    // 3. 更新穩定度、高度、鏡頭焦點、勝負規則與移除掉落方塊
     this.evaluateTower(dt);
   }
 
@@ -337,6 +372,14 @@ export class TowerEngine {
 
     return {
       seed: this.seed,
+      mode: this.config.mode,
+      status: this.status,
+      elapsedSeconds: this.elapsedSeconds,
+      raceTargetMeters: this.config.raceTargetMeters,
+      raceHoldSeconds: this.raceHoldSeconds,
+      raceHoldRequired: RULES.raceHoldSeconds,
+      lives: this.lives,
+      maxLives: this.config.maxLives,
       stacked: stackedSnapshots,
       active: activeSnapshot,
       nextKind: this.bag.peek(),
@@ -657,6 +700,13 @@ export class TowerEngine {
         this.droppedCount += 1;
         this.wakeAllStacked();
         this.events.onDrop?.({ x: body.position.x, kind: item.kind });
+
+        if (this.status === 'playing' && this.config.mode === 'survival') {
+          this.lives = Math.max(0, this.lives - 1);
+          if (this.lives === 0) {
+            this.finishRound('lost');
+          }
+        }
         continue;
       }
 
@@ -686,6 +736,25 @@ export class TowerEngine {
       }
     }
 
+    // 競速模式勝負判定：穩定高度達標並撐住指定秒數
+    if (this.status === 'playing' && this.config.mode === 'race') {
+      if (this.heightMeters >= this.config.raceTargetMeters) {
+        this.raceHoldSeconds += dt;
+        const secondsLeft = Math.ceil(Math.max(0, RULES.raceHoldSeconds - this.raceHoldSeconds));
+        if (secondsLeft > 0 && secondsLeft !== this.lastHoldTickSec) {
+          this.lastHoldTickSec = secondsLeft;
+          this.events.onHoldTick?.(secondsLeft);
+        }
+        if (this.raceHoldSeconds >= RULES.raceHoldSeconds) {
+          this.raceHoldSeconds = RULES.raceHoldSeconds;
+          this.finishRound('won');
+        }
+      } else {
+        this.raceHoldSeconds = 0;
+        this.lastHoldTickSec = -1;
+      }
+    }
+
     // 鏡頭焦點跟隨：往上跟得順暢、往下有 0.65 秒延遲與死區（防抖動）
     const baseFocusY = -BLOCK_SIZE * 0.6;
     const rawTargetY = Math.min(baseFocusY, minCameraRefY + BLOCK_SIZE * 0.4);
@@ -707,6 +776,14 @@ export class TowerEngine {
     const followRate = this.cameraDesiredY < this.cameraFocusY ? 2.6 : 1.6;
     const camAlpha = 1 - Math.exp(-followRate * dt);
     this.cameraFocusY += (this.cameraDesiredY - this.cameraFocusY) * camAlpha;
+  }
+
+  private finishRound(result: 'won' | 'lost'): void {
+    if (this.status !== 'playing') return;
+    this.status = result;
+    this.active = null;
+    this.softDropHeld = false;
+    this.events.onRoundEnd?.({ status: result, snapshot: this.getSnapshot(1) });
   }
 
   private getObstacles(): Matter.Body[] {
