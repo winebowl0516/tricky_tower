@@ -45,6 +45,12 @@ interface ActivePieceState {
   /** 顯示與平滑補間用角度（弧度） */
   angle: number;
   isHardDropping: boolean;
+  /** 接觸下方後的滑步緩衝計時器（秒），> 0 表示已接觸支撐 */
+  lockTimer: number;
+  /** 已因移動／旋轉重置緩衝的次數 */
+  lockResets: number;
+  /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
+  nudgeCooldown: number;
 }
 
 const HALF_PI = Math.PI / 2;
@@ -120,12 +126,13 @@ export class TowerEngine {
     );
     Matter.Composite.add(this.world, this.platform);
 
-    // 垂直落地探測與水平側滑探測採用一致的微縮容差，避免緊貼側面時誤觸發落地
+    // 垂直落地探測與水平側滑探測採用與實際剛體一致的微縮容差，讓 1 格寬縫隙好進且不誤觸發側面落地
+    const exactSize = BLOCK_SIZE - PHYSICS.colliderInset;
     this.probeExact = Array.from({ length: 4 }, () =>
-      Matter.Bodies.rectangle(0, 0, BLOCK_SIZE - 0.8, BLOCK_SIZE - 0.1, { isStatic: true })
+      Matter.Bodies.rectangle(0, 0, exactSize - 0.6, exactSize, { isStatic: true })
     );
     this.probeSlide = Array.from({ length: 4 }, () =>
-      Matter.Bodies.rectangle(0, 0, BLOCK_SIZE - 0.8, BLOCK_SIZE - 0.8, { isStatic: true })
+      Matter.Bodies.rectangle(0, 0, exactSize - 0.8, exactSize - 0.8, { isStatic: true })
     );
 
     this.spawnNextPiece();
@@ -165,45 +172,77 @@ export class TowerEngine {
     return this.seed;
   }
 
-  /** 左右移動半格（-1 往左，1 往右） */
+  /** 左右移動半格（-1 往左，1 往右）；若途中遇阻則盡量貼近並輕推側面方塊 */
   moveHorizontal(dir: -1 | 1): void {
     if (!this.active || this.active.isHardDropping) return;
 
-    const bounds = getPieceLocalBounds(this.active.kind, this.active.rotationSteps * HALF_PI);
+    const piece = this.active;
+    const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-    const candidate = Math.max(minCenterX, Math.min(maxCenterX, this.active.targetX + dir * HALF_BLOCK));
+    const startX = piece.targetX;
+    const desired = Math.max(minCenterX, Math.min(maxCenterX, startX + dir * HALF_BLOCK));
 
-    if (Math.abs(candidate - this.active.targetX) < 0.01) return;
+    if (Math.abs(desired - startX) < 0.01) return;
 
-    if (!this.wouldCollide(this.active.kind, candidate, this.active.y, this.active.rotationSteps, true)) {
-      this.active.targetX = candidate;
+    // 細分掃描：能移多少就移多少（讓 8px / 16px 的微縫也能貼進去）
+    let bestX = startX;
+    const steps = 10;
+    let blockedBody: Matter.Body | null = null;
+    for (let i = 1; i <= steps; i++) {
+      const testX = startX + ((desired - startX) * i) / steps;
+      const hit = this.findCollision(piece.kind, testX, piece.y, piece.rotationSteps, true);
+      if (hit) {
+        blockedBody = hit;
+        break;
+      }
+      bestX = testX;
+    }
+
+    if (Math.abs(bestX - startX) > 0.2) {
+      piece.targetX = bestX;
+      this.tryRefreshLockDelay();
       this.events.onMove?.();
+    } else if (blockedBody && !blockedBody.isStatic && piece.nudgeCooldown <= 0) {
+      // 溫和推擠旁邊的動態方塊，用來撐開極細微縫隙或把微歪的方塊輕輕推正
+      this.applyGentleNudge(blockedBody, dir);
+      piece.nudgeCooldown = 0.09;
     }
   }
 
-  /** 旋轉 90°（1 順時針，-1 逆時針），內建簡易 Wall Kick 推開 */
+  /** 旋轉 90°（1 順時針，-1 逆時針），內建水平與微幅上抬 Wall Kick 方便卡進凹槽 */
   rotate(dir: -1 | 1): void {
     if (!this.active || this.active.isHardDropping) return;
     if (this.active.kind === 'O') return;
 
-    const nextRot = (this.active.rotationSteps + dir + 4) % 4;
-    const kickSteps = [0, -1, 1, -2, 2];
+    const piece = this.active;
+    const nextRot = (piece.rotationSteps + dir + 4) % 4;
+    const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2];
+    const yKickOffsets = [0, -6, -12];
 
-    for (const kick of kickSteps) {
-      const testX = this.active.x + kick * HALF_BLOCK;
-      const bounds = getPieceLocalBounds(this.active.kind, nextRot * HALF_PI);
-      if (testX + bounds.minX < -PLAYFIELD_HALF_WIDTH || testX + bounds.maxX > PLAYFIELD_HALF_WIDTH) {
-        continue;
-      }
-      if (!this.wouldCollide(this.active.kind, testX, this.active.y, nextRot, true)) {
-        this.active.rotationSteps = nextRot;
-        const aligned = this.alignToHalfGrid(testX, this.active.kind, nextRot);
-        const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
-        const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-        this.active.targetX = Math.max(minCenterX, Math.min(maxCenterX, aligned));
-        this.events.onRotate?.();
-        return;
+    for (const ky of yKickOffsets) {
+      for (const kx of xKickOffsets) {
+        const testX = piece.x + kx * HALF_BLOCK;
+        const testY = piece.y + ky;
+        const bounds = getPieceLocalBounds(piece.kind, nextRot * HALF_PI);
+        if (testX + bounds.minX < -PLAYFIELD_HALF_WIDTH || testX + bounds.maxX > PLAYFIELD_HALF_WIDTH) {
+          continue;
+        }
+        if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true)) {
+          piece.rotationSteps = nextRot;
+          piece.y = testY;
+          const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot);
+          const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
+          const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
+          const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
+          // 若對齊半格後會撞到，就直接保留可旋轉進去的 testX（方便塞進歪斜凹槽）
+          piece.targetX = this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true)
+            ? testX
+            : clampedAligned;
+          this.tryRefreshLockDelay();
+          this.events.onRotate?.();
+          return;
+        }
       }
     }
   }
@@ -279,6 +318,7 @@ export class TowerEngine {
         angle: interpAngle,
         rotationSteps: this.active.rotationSteps,
         isHardDropping: this.active.isHardDropping,
+        isGrounded: this.active.lockTimer > 0,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
       };
     }
@@ -328,6 +368,9 @@ export class TowerEngine {
       rotationSteps: 0,
       angle: 0,
       isHardDropping: false,
+      lockTimer: 0,
+      lockResets: 0,
+      nudgeCooldown: 0,
     };
   }
 
@@ -349,6 +392,9 @@ export class TowerEngine {
     }
 
     const piece = this.active;
+    if (piece.nudgeCooldown > 0) {
+      piece.nudgeCooldown = Math.max(0, piece.nudgeCooldown - dt);
+    }
 
     // 1. 水平等速平滑追蹤（長按時滑順無頓挫，輕按時乾脆俐落）
     const diffX = piece.targetX - piece.x;
@@ -368,7 +414,7 @@ export class TowerEngine {
       piece.angle += diffAngle * rAlpha;
     }
 
-    // 3. 垂直下落（子步進避免穿透，碰撞時用二分法精準貼合）
+    // 3. 垂直下落（子步進避免穿透；接觸時進入短暫滑步緩衝期，方便塞進凹槽）
     const fallSpeed = piece.isHardDropping
       ? CONTROL.hardDropSpeed
       : this.softDropHeld
@@ -381,6 +427,18 @@ export class TowerEngine {
       const nextY = piece.y + stepY;
 
       if (this.wouldCollide(piece.kind, piece.x, nextY, piece.rotationSteps, false)) {
+        // 角落微幅滑導：若只差極小距離（≤ 6px）就能完全掉進洞口，順勢滑進去
+        if (!piece.isHardDropping && piece.lockTimer === 0) {
+          const assistX = this.findCornerAssistX(piece.kind, piece.x, nextY, piece.rotationSteps);
+          if (assistX !== null) {
+            piece.x = assistX;
+            piece.targetX = assistX;
+            piece.y = nextY;
+            remainingY -= stepY;
+            continue;
+          }
+        }
+
         // 用二分法找最接近但不重疊的精準 Y，避免剛體生成時因重疊而被彈飛
         let low = piece.y;
         let high = nextY;
@@ -393,11 +451,22 @@ export class TowerEngine {
           }
         }
         piece.y = low;
-        this.releaseActivePiece(false, fallSpeed);
+
+        // 急墜立刻放手；一般／緩降給予短暫滑步緩衝期（Tuck Window）
+        if (piece.isHardDropping) {
+          this.releaseActivePiece(false, fallSpeed);
+          return;
+        }
+
+        piece.lockTimer += dt * (this.softDropHeld ? 1.8 : 1.0);
+        if (piece.lockTimer >= CONTROL.lockDelay) {
+          this.releaseActivePiece(false, fallSpeed);
+        }
         return;
       }
 
       piece.y = nextY;
+      piece.lockTimer = 0;
       remainingY -= stepY;
 
       // 若玩家故意移到平台外掉下去，保留原下落速度讓它自然墜落
@@ -446,15 +515,16 @@ export class TowerEngine {
       sleepThreshold: PHYSICS.sleepThreshold,
     };
 
-    // 使用合併後的平整長方形碰撞盒，大幅減少接觸點與抖動
+    // 使用合併後的平整長方形碰撞盒（微縮 colliderInset，讓剛好 1 格寬的縫隙好插且底面不抖動）
+    const inset = PHYSICS.colliderInset;
     let body: Matter.Body;
     if (colliders.length === 1) {
       const c = colliders[0];
       body = Matter.Bodies.rectangle(
         piece.x + c.cx * BLOCK_SIZE,
         piece.y + c.cy * BLOCK_SIZE,
-        c.w * BLOCK_SIZE,
-        c.h * BLOCK_SIZE,
+        c.w * BLOCK_SIZE - inset,
+        c.h * BLOCK_SIZE - inset,
         {
           ...bodyOptions,
           label: `piece_${piece.kind}_${piece.id}`,
@@ -466,8 +536,8 @@ export class TowerEngine {
         Matter.Bodies.rectangle(
           c.cx * BLOCK_SIZE,
           c.cy * BLOCK_SIZE,
-          c.w * BLOCK_SIZE,
-          c.h * BLOCK_SIZE,
+          c.w * BLOCK_SIZE - inset,
+          c.h * BLOCK_SIZE - inset,
           bodyOptions
         )
       );
@@ -530,6 +600,46 @@ export class TowerEngine {
         Matter.Sleeping.set(item.body, false);
       }
     }
+  }
+
+  private tryRefreshLockDelay(): void {
+    if (!this.active) return;
+    if (this.active.lockTimer > 0 && this.active.lockResets < CONTROL.maxLockResets) {
+      this.active.lockTimer = 0.02;
+      this.active.lockResets += 1;
+    }
+  }
+
+  private applyGentleNudge(body: Matter.Body, dir: -1 | 1): void {
+    const root = body.parent || body;
+    if (root.isStatic) return;
+    this.wakeAllStacked();
+    const maxVx = 1.6;
+    const nextVx = Math.max(-maxVx, Math.min(maxVx, root.velocity.x + dir * CONTROL.gentleNudgeSpeed));
+    Matter.Body.setVelocity(root, { x: nextVx, y: root.velocity.y });
+  }
+
+  private findCornerAssistX(
+    kind: PieceKind,
+    x: number,
+    nextY: number,
+    rotationSteps: number
+  ): number | null {
+    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI);
+    const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
+    const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
+
+    for (let offset = 1; offset <= CONTROL.cornerAssistMaxPx; offset++) {
+      const leftX = x - offset;
+      if (leftX >= minCenterX && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false)) {
+        return leftX;
+      }
+      const rightX = x + offset;
+      if (rightX <= maxCenterX && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false)) {
+        return rightX;
+      }
+    }
+    return null;
   }
 
   private evaluateTower(dt: number): void {
@@ -607,13 +717,13 @@ export class TowerEngine {
     return bodies;
   }
 
-  private wouldCollide(
+  private findCollision(
     kind: PieceKind,
     x: number,
     y: number,
     rotationSteps: number,
     useSlideTolerance: boolean
-  ): boolean {
+  ): Matter.Body | null {
     const angle = rotationSteps * HALF_PI;
     const offsets = getRotatedCellOffsets(kind, angle);
     const obstacles = this.getObstacles();
@@ -625,16 +735,27 @@ export class TowerEngine {
       Matter.Body.setAngle(part, angle);
       const hits = Matter.Query.collides(part, obstacles);
       for (const hit of hits) {
+        const other = hit.bodyA === part || hit.bodyA.parent === part ? hit.bodyB : hit.bodyA;
         if (useSlideTolerance) {
-          return true;
+          return other;
         }
         // 垂直落地探測只接受真正的上下接觸（法線 Y 分量足夠大），忽略純左右擦邊
         if (Math.abs(hit.normal.y) > 0.35) {
-          return true;
+          return other;
         }
       }
     }
-    return false;
+    return null;
+  }
+
+  private wouldCollide(
+    kind: PieceKind,
+    x: number,
+    y: number,
+    rotationSteps: number,
+    useSlideTolerance: boolean
+  ): boolean {
+    return this.findCollision(kind, x, y, rotationSteps, useSlideTolerance) !== null;
   }
 
   /** 粗略估算空中方塊直落時的落點 Y 座標（給輔助虛線使用） */

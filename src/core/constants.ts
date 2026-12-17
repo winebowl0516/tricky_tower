@@ -40,6 +40,8 @@ export const PHYSICS = {
   sleepThreshold: 40,
   platformFriction: 0.92,
   platformFrictionStatic: 1.6,
+  /** 碰撞盒每邊微縮容差（總共少 1.0px），讓剛好 1 格寬的縫隙更容易順利插進去，外觀繪製仍維持滿格 */
+  colliderInset: 1.0,
   /** 判定為「穩定方塊」的速度門檻 */
   stableLinearSpeed: 0.55,
   stableAngularSpeed: 0.03,
@@ -55,6 +57,14 @@ export const CONTROL = {
   rotationLerpRate: 30,
   /** 碰撞掃描最大子步進，避免高速穿透 */
   maxCollisionStep: 4,
+  /** 接觸下方後的短暫滑步緩衝時間（秒），讓玩家來得及橫向塞進凹槽（Tuck）或微調旋轉 */
+  lockDelay: 0.2,
+  /** 單一塊方塊最多可因移動／旋轉重置緩衝的次數，避免無限卡在塔上 */
+  maxLockResets: 3,
+  /** 空中方塊往側面頂住已堆疊方塊時，施加的溫和水平推力（用來撐開微縫或輕推歪掉的方塊） */
+  gentleNudgeSpeed: 0.42,
+  /** 下落時若僅被邊角擦到（≤ 此像素），自動微幅滑導進洞口 */
+  cornerAssistMaxPx: 6,
   /** 方塊放下後到生成下一塊的短暫間隔（秒） */
   spawnDelay: 0.22,
   /** 新方塊生成在目前塔頂上方的距離（像素） */

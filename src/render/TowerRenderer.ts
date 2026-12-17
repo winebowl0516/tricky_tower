@@ -531,15 +531,15 @@ export class TowerRenderer {
 
     ctx.save();
 
-    // 淡色光柱區域
+    // 淡色光柱區域（進入接觸滑步緩衝期時微微轉暖黃，提示還來得及橫向塞入或微調）
     const beamGrad = ctx.createLinearGradient(0, startY, 0, endY);
-    beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
-    beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)');
+    beamGrad.addColorStop(0, active.isGrounded ? 'rgba(254, 240, 138, 0.28)' : 'rgba(255, 255, 255, 0.14)');
+    beamGrad.addColorStop(1, active.isGrounded ? 'rgba(254, 240, 138, 0.08)' : 'rgba(255, 255, 255, 0.03)');
     ctx.fillStyle = beamGrad;
     ctx.fillRect(leftX, startY, rightX - leftX, Math.max(0, endY - startY));
 
     // 左右兩條對齊虛線
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.strokeStyle = active.isGrounded ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
