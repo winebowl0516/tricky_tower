@@ -211,8 +211,10 @@ export class TowerRenderer {
       this.drawPuzzleLaserLine(ctx, snapshot, isCompact);
     }
 
-    // 7. 空中方塊的落點輔助線
-    if (options.showGuides && !isCompact && snapshot.active) {
+    const isHolding = snapshot.mode === 'race' && snapshot.raceHoldSeconds > 0;
+
+    // 7. 空中方塊的落點輔助線（競速達標鎖定等待時隱藏）
+    if (options.showGuides && !isCompact && !isHolding && snapshot.active) {
       this.drawActiveGuides(ctx, snapshot.active);
     }
 
@@ -221,7 +223,7 @@ export class TowerRenderer {
       this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable, false, effectiveLowFx);
     }
 
-    // 9. 正在空中操控的方塊
+    // 9. 正在空中操控的方塊（競速達標鎖定等待時淡化凍結提示不可操作）
     if (snapshot.active) {
       this.drawTetromino(
         ctx,
@@ -229,9 +231,9 @@ export class TowerRenderer {
         snapshot.active.x,
         snapshot.active.y,
         snapshot.active.angle,
-        0.96,
+        isHolding ? 0.35 : 0.96,
         false,
-        true,
+        !isHolding,
         effectiveLowFx
       );
     }

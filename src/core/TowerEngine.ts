@@ -231,9 +231,14 @@ export class TowerEngine {
     return this.seed;
   }
 
+  /** 是否正處於競速模式達標後的 2 秒鎖定等待期 */
+  private isRaceHolding(): boolean {
+    return this.status === 'playing' && this.config.mode === 'race' && this.raceHoldSeconds > 0;
+  }
+
   /** 左右移動半格（-1 往左，1 往右）；若途中遇阻則盡量貼近並輕推側面方塊 */
   moveHorizontal(dir: -1 | 1): void {
-    if (!this.active || this.active.isHardDropping) return;
+    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
 
     const piece = this.active;
     const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI);
@@ -271,7 +276,7 @@ export class TowerEngine {
 
   /** 旋轉 90°（1 順時針，-1 逆時針），內建水平與微幅上抬 Wall Kick 方便卡進凹槽 */
   rotate(dir: -1 | 1): void {
-    if (!this.active || this.active.isHardDropping) return;
+    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
     if (this.active.kind === 'O') return;
 
     const piece = this.active;
@@ -307,12 +312,12 @@ export class TowerEngine {
   }
 
   setSoftDrop(held: boolean): void {
-    this.softDropHeld = held;
+    this.softDropHeld = this.isRaceHolding() ? false : held;
   }
 
   /** 觸發急墜（保留物理下落與撞擊感，非瞬間傳送） */
   hardDrop(): void {
-    if (!this.active || this.active.isHardDropping) return;
+    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
     this.active.isHardDropping = true;
     this.active.x = this.trySlideHorizontal(this.active.x, this.active.targetX);
     this.active.targetX = this.active.x;
@@ -335,11 +340,15 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 進行中才計時、更新地圖干擾與空中方塊
+    // 1. 進行中才計時與更新地圖干擾；競速達標倒數 2 秒內凍結空中方塊（什麼都不能做，專心等倒數）
     if (this.status === 'playing') {
       this.elapsedSeconds += dt;
       this.updateHazards(dt);
-      this.updateActivePiece(dt);
+      if (!this.isRaceHolding()) {
+        this.updateActivePiece(dt);
+      } else {
+        this.softDropHeld = false;
+      }
     } else if (this.hazardFlashAlpha > 0) {
       this.hazardFlashAlpha = Math.max(0, this.hazardFlashAlpha - dt * 2.5);
     }
@@ -740,7 +749,7 @@ export class TowerEngine {
 
     // phase === 'active'
     if (this.hazardKind === 'wind') {
-      this.applyWind(dt, tuning.windForce, tuning.windActiveDriftPxPerSec);
+      this.applyWind(tuning.windForce);
     }
 
     if (this.hazardTimer >= this.hazardDuration) {
@@ -791,13 +800,13 @@ export class TowerEngine {
     });
   }
 
-  private applyWind(dt: number, baseForce: number, activeDriftPxPerSec: number): void {
+  private applyWind(baseForce: number): void {
     const dir = this.hazardDirection;
     // 陣風強度採柔和正弦波（頭尾漸強漸弱）
     const env = Math.sin(Math.min(1, this.hazardTimer / Math.max(0.1, this.hazardDuration)) * Math.PI);
     const strength = 0.35 + 0.65 * env;
 
-    // 1. 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響）
+    // 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響；不影響空中未放置方塊）
     for (const item of this.stacked) {
       const heightPx = -item.body.position.y;
       if (heightPx < BLOCK_SIZE * 1.2) continue;
@@ -807,20 +816,6 @@ export class TowerEngine {
         x: dir * baseForce * strength * heightFactor * item.body.mass,
         y: 0,
       });
-    }
-
-    // 2. 空中操控方塊輕微漂移（急墜與觸地緩衝時不漂移）
-    if (this.active && !this.active.isHardDropping && this.active.lockTimer === 0) {
-      const drift = dir * activeDriftPxPerSec * strength * dt;
-      const bounds = getPieceLocalBounds(this.active.kind, this.active.rotationSteps * HALF_PI);
-      const minX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
-      const maxX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-      const nextTarget = Math.max(minX, Math.min(maxX, this.active.targetX + drift));
-      const nextX = Math.max(minX, Math.min(maxX, this.active.x + drift));
-      if (!this.wouldCollide(this.active.kind, nextX, this.active.y, this.active.rotationSteps, true)) {
-        this.active.x = nextX;
-        this.active.targetX = nextTarget;
-      }
     }
   }
 

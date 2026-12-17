@@ -234,7 +234,6 @@ const engine = new TowerEngine(
           saveRecords(records);
         }
       }
-      sound.playNewBest();
     },
     onHoldTick: () => sound.playHoldTick(),
     onRoundEnd: ({ status, snapshot }) => handleLocalRoundEnd(status, snapshot),
