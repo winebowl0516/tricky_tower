@@ -48,7 +48,7 @@ export class SoundEngine {
 
     // 1. 石磚落地悶響
     const baseFreq = hard ? 140 : 180;
-    this.tone(ctx, baseFreq, 56, hard ? 0.14 : 0.095, 'triangle', hard ? 0.2 : 0.12);
+    this.tone(ctx, baseFreq, 56, hard ? 0.14 : 0.095, 'triangle', hard ? 0.34 : 0.22);
 
     // 2. 可愛小法師擬聲短語音（共振峰濾波 + 俏皮音高滑音，隨機 6 種不連續重複）
     this.playCuteVoice(ctx, hard);
@@ -67,25 +67,25 @@ export class SoundEngine {
       Array<{ delay: number; f0: number; f1: number; dur: number; formant: number; vol: number }>
     > = [
       // 0: 「Hup!」輕快上揚
-      [{ delay: 0, f0: 420, f1: 720, dur: 0.095, formant: 1150, vol: 0.11 }],
+      [{ delay: 0, f0: 420, f1: 720, dur: 0.105, formant: 1150, vol: 0.42 }],
       // 1: 「Bo-pi!」可愛雙音
       [
-        { delay: 0, f0: 360, f1: 440, dur: 0.06, formant: 880, vol: 0.095 },
-        { delay: 0.062, f0: 540, f1: 780, dur: 0.085, formant: 1650, vol: 0.105 },
+        { delay: 0, f0: 360, f1: 440, dur: 0.065, formant: 880, vol: 0.38 },
+        { delay: 0.066, f0: 540, f1: 780, dur: 0.095, formant: 1650, vol: 0.42 },
       ],
       // 2: 「Mii~」軟萌微高音
-      [{ delay: 0, f0: 520, f1: 680, dur: 0.11, formant: 1900, vol: 0.095 }],
+      [{ delay: 0, f0: 520, f1: 680, dur: 0.125, formant: 1900, vol: 0.38 }],
       // 3: 「Pop!」圓潤彈跳
-      [{ delay: 0, f0: 340, f1: 620, dur: 0.075, formant: 950, vol: 0.11 }],
+      [{ delay: 0, f0: 340, f1: 620, dur: 0.085, formant: 950, vol: 0.42 }],
       // 4: 「E-ya!」元氣感
       [
-        { delay: 0, f0: 460, f1: 520, dur: 0.055, formant: 1500, vol: 0.09 },
-        { delay: 0.056, f0: 600, f1: 490, dur: 0.095, formant: 1250, vol: 0.11 },
+        { delay: 0, f0: 460, f1: 520, dur: 0.06, formant: 1500, vol: 0.36 },
+        { delay: 0.062, f0: 600, f1: 490, dur: 0.105, formant: 1250, vol: 0.42 },
       ],
       // 5: 「Doo-la!」俏皮小跳躍
       [
-        { delay: 0, f0: 390, f1: 460, dur: 0.058, formant: 780, vol: 0.095 },
-        { delay: 0.06, f0: 490, f1: 690, dur: 0.09, formant: 1380, vol: 0.105 },
+        { delay: 0, f0: 390, f1: 460, dur: 0.062, formant: 780, vol: 0.38 },
+        { delay: 0.064, f0: 490, f1: 690, dur: 0.1, formant: 1380, vol: 0.42 },
       ],
     ];
 
@@ -93,27 +93,43 @@ export class SoundEngine {
     for (const s of pattern) {
       const t0 = now + s.delay;
       const osc = ctx.createOscillator();
+      const bodyOsc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
+      const bodyGain = ctx.createGain();
 
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(s.f0 * pitchBoost, t0);
       osc.frequency.exponentialRampToValueAtTime(s.f1 * pitchBoost, t0 + s.dur);
 
-      // 帶通共振峰濾波讓鋸齒波聽起來像軟萌的小人聲
+      // 帶通共振峰濾波讓鋸齒波聽起來像軟萌的小人聲（適中 Q 值保持音量飽滿）
       filter.type = 'bandpass';
       filter.frequency.setValueAtTime(s.formant, t0);
-      filter.Q.setValueAtTime(3.2, t0);
+      filter.Q.setValueAtTime(2.0, t0);
 
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.linearRampToValueAtTime(s.vol, t0 + 0.014);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + s.dur);
 
+      // 疊一層圓潤的三角波基頻，讓可愛語音更清晰響亮
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(s.f0 * pitchBoost, t0);
+      bodyOsc.frequency.exponentialRampToValueAtTime(s.f1 * pitchBoost, t0 + s.dur);
+      bodyGain.gain.setValueAtTime(0.0001, t0);
+      bodyGain.gain.linearRampToValueAtTime(s.vol * 0.42, t0 + 0.014);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + s.dur);
+
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
+
+      bodyOsc.connect(bodyGain);
+      bodyGain.connect(ctx.destination);
+
       osc.start(t0);
       osc.stop(t0 + s.dur + 0.02);
+      bodyOsc.start(t0);
+      bodyOsc.stop(t0 + s.dur + 0.02);
     }
   }
 
