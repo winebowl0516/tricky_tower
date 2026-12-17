@@ -60,6 +60,11 @@ export class TowerRenderer {
   private lowFx = false;
   private elapsed = 0;
   private shakeIntensity = 0;
+  /** 專供背景天空漸層使用的平滑高度，避免高度瞬間跳動導致天空閃爍 */
+  private visualHeightMeters = 0;
+  /** 專供濃霧與閃電圖示使用的平滑塔頂 Y，避免方塊穩定切換時上下跳閃 */
+  private visualTopY = 0;
+  private hasVisualInit = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -160,8 +165,20 @@ export class TowerRenderer {
     const isCompact = Boolean(options.compact);
     const effectiveLowFx = options.lowFx || isCompact;
 
-    // 1. 動態漸層天空（隨塔高從蔚藍 → 黃昏 → 星空）
-    this.drawSky(ctx, snapshot.heightMeters, effectiveLowFx, isCompact);
+    // 平滑追蹤視覺高度與塔頂 Y（重開局／迷你畫布則直接同步，避免殘留）
+    if (!this.hasVisualInit || isCompact || (snapshot.placedCount === 0 && snapshot.heightMeters === 0)) {
+      this.visualHeightMeters = snapshot.heightMeters;
+      this.visualTopY = snapshot.highestStableY;
+      this.hasVisualInit = true;
+    } else if (dt > 0) {
+      const hAlpha = 1 - Math.exp(-1.8 * dt);
+      const yAlpha = 1 - Math.exp(-3.2 * dt);
+      this.visualHeightMeters += (snapshot.heightMeters - this.visualHeightMeters) * hAlpha;
+      this.visualTopY += (snapshot.highestStableY - this.visualTopY) * yAlpha;
+    }
+
+    // 1. 動態漸層天空（使用平滑視覺高度，從蔚藍 → 黃昏 → 星空絕不閃爍）
+    this.drawSky(ctx, this.visualHeightMeters, effectiveLowFx, isCompact);
 
     // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或迷你畫布都有舒適的垂直視野
     const desiredWorldWidth = BLOCK_SIZE * (isCompact ? 11.5 : 14.0);
@@ -827,12 +844,12 @@ export class TowerRenderer {
       ctx.lineTo(x, botY);
       ctx.stroke();
 
-      // 頂部閃電警告圖示
+      // 頂部閃電警告圖示（跟隨平滑塔頂 Y）
       ctx.setLineDash([]);
       ctx.font = '700 26px "Fredoka", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = `rgba(254, 240, 138, ${0.95 * blink})`;
-      ctx.fillText('⚡', x, snapshot.highestStableY - BLOCK_SIZE * 5.2);
+      ctx.fillText('⚡', x, this.visualTopY - BLOCK_SIZE * 5.2);
     } else if (h.phase === 'active') {
       const alpha = Math.max(0, 1 - h.progress * 1.6);
       if (alpha > 0.02) {
@@ -872,9 +889,9 @@ export class TowerRenderer {
 
     // 90% 不透明度（保留 10% 若隱若現的輪廓，避免死白貼圖感）
     const maxOpacity = 0.9 * visibility;
-    // 只露出最上面 1 層（highestStableY ~ +0.85 格），往下約 1.4 格柔和過渡到 90% 濃霧
-    const fadeStartY = snapshot.highestStableY + BLOCK_SIZE * 0.7;
-    const solidStartY = snapshot.highestStableY + BLOCK_SIZE * 2.1;
+    // 只露出最上面 1 層（使用平滑塔頂 visualTopY，往下約 1.4 格柔和過渡到 90% 濃霧）
+    const fadeStartY = this.visualTopY + BLOCK_SIZE * 0.7;
+    const solidStartY = this.visualTopY + BLOCK_SIZE * 2.1;
     const botY = Math.max(snapshot.cameraTargetY + BLOCK_SIZE * 18, 620);
     const leftX = -PLATFORM_HALF_WIDTH - BLOCK_SIZE * 18;
     const rightX = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 18;

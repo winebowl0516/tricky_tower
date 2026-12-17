@@ -924,9 +924,14 @@ export class TowerEngine {
         continue;
       }
 
-      const isStable =
+      // 使用遲滯門檻（Hysteresis）防止方塊在臨界速度附近每幀在 stable ↔ unstable 之間乒乓跳動
+      const enterStable =
         body.speed < PHYSICS.stableLinearSpeed &&
         Math.abs(body.angularVelocity) < PHYSICS.stableAngularSpeed;
+      const stayStable =
+        body.speed < PHYSICS.stableLinearSpeed * 1.65 &&
+        Math.abs(body.angularVelocity) < PHYSICS.stableAngularSpeed * 1.65;
+      const isStable = body.isSleeping || (item.stable ? stayStable : enterStable);
       item.stable = isStable;
 
       if (isStable && body.bounds.min.y < minStableY) {
