@@ -95,6 +95,11 @@ export class TowerRenderer {
     this.resize();
   }
 
+  triggerShake(amount: number): void {
+    if (this.lowFx) return;
+    this.shakeIntensity = Math.min(10, this.shakeIntensity + amount);
+  }
+
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     this.dpr = this.lowFx ? 1 : Math.min(window.devicePixelRatio || 1, 2);
@@ -231,10 +236,21 @@ export class TowerRenderer {
       );
     }
 
-    // 10. 粒子特效
+    // 10. 閃電干擾（世界空間：預警光柱與鋸齒閃電）
+    if (!isCompact && snapshot.hazard.kind === 'lightning' && snapshot.hazard.phase !== 'none') {
+      this.drawLightningWorld(ctx, snapshot, snapshot.cameraTargetY);
+    }
+
+    // 11. 粒子特效
     this.drawParticles(ctx);
 
     ctx.restore();
+
+    // 12. 螢幕空間地圖干擾（陣風流線、濃霧霧帶、閃電白閃）
+    if (!isCompact) {
+      this.drawHazardScreenEffects(ctx, snapshot, effectiveLowFx);
+    }
+
     ctx.restore();
   }
 
@@ -774,6 +790,128 @@ export class TowerRenderer {
     }
 
     ctx.restore();
+  }
+
+  /** 世界空間：繪製閃電雷擊的預警光柱與劈下瞬間的鋸齒閃電 */
+  private drawLightningWorld(
+    ctx: CanvasRenderingContext2D,
+    snapshot: TowerSnapshot,
+    cameraTargetY: number
+  ): void {
+    const h = snapshot.hazard;
+    const x = h.strikeX;
+    const topY = cameraTargetY - BLOCK_SIZE * 14;
+    const botY = 40;
+
+    ctx.save();
+    if (h.phase === 'warning') {
+      const blink = 0.45 + 0.55 * Math.abs(Math.sin(this.elapsed * (6 + h.progress * 14)));
+      const colW = BLOCK_SIZE * 1.5;
+      const grad = ctx.createLinearGradient(0, topY, 0, botY);
+      grad.addColorStop(0, `rgba(250, 204, 21, ${0.08 * blink})`);
+      grad.addColorStop(0.5, `rgba(250, 204, 21, ${0.26 * blink})`);
+      grad.addColorStop(1, `rgba(244, 63, 94, ${0.22 * blink})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - colW / 2, topY, colW, botY - topY);
+
+      ctx.strokeStyle = `rgba(254, 240, 138, ${0.85 * blink})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(x, topY);
+      ctx.lineTo(x, botY);
+      ctx.stroke();
+
+      // 頂部閃電警告圖示
+      ctx.setLineDash([]);
+      ctx.font = '700 26px "Fredoka", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(254, 240, 138, ${0.95 * blink})`;
+      ctx.fillText('⚡', x, snapshot.highestStableY - BLOCK_SIZE * 5.2);
+    } else if (h.phase === 'active') {
+      const alpha = Math.max(0, 1 - h.progress * 1.6);
+      if (alpha > 0.02) {
+        // 鋸齒閃電折線
+        ctx.strokeStyle = `rgba(250, 204, 21, ${alpha * 0.7})`;
+        ctx.lineWidth = 14;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        const segs = 12;
+        for (let i = 0; i <= segs; i++) {
+          const py = topY + ((botY - topY) * i) / segs;
+          const jitter = i === 0 || i === segs ? 0 : Math.sin(i * 19.7 + h.strikeX) * 24;
+          if (i === 0) ctx.moveTo(x + jitter, py);
+          else ctx.lineTo(x + jitter, py);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** 螢幕空間：陣風流線、濃霧霧帶與閃電白閃 */
+  private drawHazardScreenEffects(
+    ctx: CanvasRenderingContext2D,
+    snapshot: TowerSnapshot,
+    lowFx: boolean
+  ): void {
+    const h = snapshot.hazard;
+
+    // 閃電瞬間白閃
+    if (!lowFx && h.flashAlpha > 0.01) {
+      ctx.fillStyle = `rgba(255, 253, 232, ${h.flashAlpha * 0.65})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+
+    // 陣風飛舞流線
+    if (h.kind === 'wind' && h.phase !== 'none') {
+      const isWarning = h.phase === 'warning';
+      const env = isWarning
+        ? h.progress * 0.45
+        : Math.sin(h.progress * Math.PI) * 0.85;
+      const lineCount = lowFx ? 7 : 14;
+      const dir = h.direction;
+
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.42 * env})`;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+
+      for (let i = 0; i < lineCount; i++) {
+        const speed = (isWarning ? 320 : 680) + (i % 4) * 140;
+        const len = 70 + (i % 3) * 45;
+        const rawX = (this.elapsed * speed * dir + i * 211) % (this.width + len * 2);
+        const x = rawX < -len ? rawX + this.width + len * 2 : rawX;
+        const y = ((i * 97 + 40) % (this.height * 0.82)) + 30;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - dir * len, y + 6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 濃霧遮罩（平滑淡入淡出，遮在畫面中下段高塔處，保留頂部空中方塊可見）
+    if (h.kind === 'fog' && h.phase === 'active') {
+      const fadeIn = Math.min(1, h.progress / 0.16);
+      const fadeOut = Math.min(1, (1 - h.progress) / 0.2);
+      const alpha = Math.min(fadeIn, fadeOut) * 0.78;
+      if (alpha > 0.02) {
+        const top = this.height * 0.36;
+        const bot = this.height * 0.88;
+        const grad = ctx.createLinearGradient(0, top, 0, bot);
+        grad.addColorStop(0, 'rgba(226, 232, 240, 0)');
+        grad.addColorStop(0.28, `rgba(226, 232, 240, ${alpha})`);
+        grad.addColorStop(0.75, `rgba(203, 213, 225, ${alpha})`);
+        grad.addColorStop(1, 'rgba(203, 213, 225, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, top, this.width, bot - top);
+      }
+    }
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D): void {

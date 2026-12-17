@@ -3,7 +3,7 @@ import { SoundEngine } from './audio/SoundEngine';
 import { FIXED_DT, MAX_FRAME_DT, RULES } from './core/constants';
 import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
-import type { GameMode, PieceKind, TowerSnapshot } from './core/types';
+import type { GameMode, HazardLevel, PieceKind, TowerSnapshot } from './core/types';
 import { InputManager } from './input/InputManager';
 import {
   isGoogleUser,
@@ -73,6 +73,7 @@ const opponentsPanel = getRequiredEl<HTMLElement>('opponents-panel');
 const countdownOverlay = getRequiredEl<HTMLElement>('countdown-overlay');
 const countdownText = getRequiredEl<HTMLElement>('countdown-text');
 const spectateBanner = getRequiredEl<HTMLElement>('spectate-banner');
+const hazardBanner = getRequiredEl<HTMLElement>('hazard-banner');
 
 // HUD 元素
 const hudHeightLabel = getRequiredEl<HTMLElement>('hud-height-label');
@@ -170,8 +171,10 @@ const btnRestart = getRequiredEl<HTMLButtonElement>('btn-restart');
 
 const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab'));
 const racePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.race-pill'));
+const hazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.hazard-pill'));
 const mpModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-mode-tab'));
 const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-race-pill'));
+const mpHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-hazard-pill'));
 
 const sound = new SoundEngine();
 const renderer = new TowerRenderer(canvas);
@@ -179,6 +182,7 @@ const opponentViews = new Map<string, OpponentView>();
 
 let selectedMode: GameMode = 'race';
 let selectedRaceTarget: number = RULES.raceTargets[0];
+let selectedHazard: HazardLevel = 'normal';
 let screenState: ScreenState = 'menu';
 let showGuides = true;
 let lowFx = loadLowFx();
@@ -235,11 +239,22 @@ const engine = new TowerEngine(
     },
     onHoldTick: () => sound.playHoldTick(),
     onRoundEnd: ({ status, snapshot }) => handleLocalRoundEnd(status, snapshot),
+    onHazardEvent: ({ kind, phase }) => {
+      if (phase === 'warning') {
+        if (kind === 'wind') sound.playWindWarning();
+        else if (kind === 'lightning') sound.playLightningWarning();
+        else sound.playFogWarning();
+      } else if (kind === 'lightning') {
+        sound.playThunder();
+        renderer.triggerShake(8.5);
+      }
+    },
   },
   {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
+    hazardLevel: selectedHazard,
   }
 );
 
@@ -344,6 +359,12 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
+function getHazardLabel(level: HazardLevel): string {
+  if (level === 'chaos') return '⛈️ 狂暴';
+  if (level === 'normal') return '🌪️ 標準';
+  return '🌤️ 無干擾';
+}
+
 function getModeBadgeText(mode: GameMode, target: number): string {
   if (mode === 'race') return `🏁 競速 ${target}m`;
   if (mode === 'survival') return '❤️ 生存';
@@ -389,6 +410,9 @@ function updateModeSelectorUi(): void {
   racePills.forEach((pill) => {
     pill.classList.toggle('active', Number(pill.dataset.target) === selectedRaceTarget);
   });
+  hazardPills.forEach((pill) => {
+    pill.classList.toggle('active', pill.dataset.hazard === selectedHazard);
+  });
 
   raceTargetRow.classList.toggle('hidden', selectedMode !== 'race');
 
@@ -426,6 +450,8 @@ function clearOpponents(): void {
 function hideSpectateBanner(): void {
   spectateBanner.classList.add('hidden');
   spectateBanner.textContent = '';
+  hazardBanner.classList.add('hidden');
+  hazardBanner.textContent = '';
 }
 
 function showMenu(): void {
@@ -442,6 +468,7 @@ function showMenu(): void {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
+    hazardLevel: selectedHazard,
   });
   lastNextKind = null;
 
@@ -581,17 +608,21 @@ function showMpRoom(room: RoomData): void {
   mpHostConfig.classList.toggle('hidden', !isHost);
   mpGuestConfig.classList.toggle('hidden', isHost);
 
+  const roomHazard: HazardLevel = room.hazardLevel ?? 'normal';
   if (isHost) {
     mpModeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mpMode === room.mode));
     mpRaceTargets.classList.toggle('hidden', room.mode !== 'race');
     mpRacePills.forEach((pill) =>
       pill.classList.toggle('active', Number(pill.dataset.mpTarget) === room.raceTargetMeters)
     );
+    mpHazardPills.forEach((pill) =>
+      pill.classList.toggle('active', pill.dataset.mpHazard === roomHazard)
+    );
     btnMpStart.classList.remove('hidden');
     const count = room.players ? Object.keys(room.players).length : 0;
     btnMpStart.textContent = count >= 2 ? `開始對戰（${count} 人）` : '1 人先開局練習';
   } else {
-    mpGuestConfig.textContent = `本局模式：${getModeBadgeText(room.mode, room.raceTargetMeters)}`;
+    mpGuestConfig.textContent = `模式：${getModeBadgeText(room.mode, room.raceTargetMeters)} · 干擾：${getHazardLabel(roomHazard)}`;
   }
 
   btnMpLeave.classList.remove('hidden');
@@ -919,6 +950,7 @@ function handleRoomUpdate(room: RoomData | null): void {
       mode: room.mode,
       raceTargetMeters: room.raceTargetMeters,
       maxLives: RULES.survivalLives,
+      hazardLevel: room.hazardLevel ?? 'normal',
     });
     // 開賽先推送一次初始快照
     mp.publishSnapshot(engine.getSnapshot(1), true);
@@ -1059,6 +1091,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
+    hazardLevel: selectedHazard,
   });
   lastNextKind = null;
   brokeRecordThisRound = false;
@@ -1155,6 +1188,26 @@ function syncHud(): void {
     lastNextKind = snap.nextKind;
     TowerRenderer.renderNextPreview(nextCanvas, snap.nextKind);
   }
+
+  // 更新地圖干擾（天氣事件）提示橫幅
+  const h = snap.hazard;
+  if (screenState === 'playing' && h.kind && h.phase !== 'none') {
+    const isActive = h.phase === 'active';
+    hazardBanner.classList.toggle('is-active', isActive);
+    if (h.kind === 'wind') {
+      const arrow = h.direction === 1 ? '→' : '←';
+      hazardBanner.textContent = isActive
+        ? `💨 強風吹襲中 ${arrow}`
+        : `💨 強風預警 ${arrow}`;
+    } else if (h.kind === 'lightning') {
+      hazardBanner.textContent = isActive ? '⚡ 雷擊落下！' : '⚡ 閃電預警！注意落點';
+    } else {
+      hazardBanner.textContent = isActive ? '🌫️ 濃霧籠罩！' : '🌫️ 濃霧即將來襲…';
+    }
+    hazardBanner.classList.remove('hidden');
+  } else {
+    hazardBanner.classList.add('hidden');
+  }
 }
 
 function previewSelectedMode(): void {
@@ -1162,6 +1215,7 @@ function previewSelectedMode(): void {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
+    hazardLevel: selectedHazard,
   });
   lastNextKind = null;
   updateModeSelectorUi();
@@ -1201,6 +1255,15 @@ racePills.forEach((pill) => {
   });
 });
 
+hazardPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const level = pill.dataset.hazard as HazardLevel | undefined;
+    if (!level || level === selectedHazard) return;
+    selectedHazard = level;
+    previewSelectedMode();
+  });
+});
+
 // 綁定房主聯機模式設定
 mpModeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
@@ -1216,7 +1279,16 @@ mpRacePills.forEach((pill) => {
     const target = Number(pill.dataset.mpTarget);
     const room = mp.getCurrentRoom();
     if (!Number.isFinite(target) || !room || room.raceTargetMeters === target) return;
-    void mp.updateRoomConfig(room.mode, target);
+    void mp.updateRoomConfig(room.mode, target, room.hazardLevel ?? 'normal');
+  });
+});
+
+mpHazardPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const level = pill.dataset.mpHazard as HazardLevel | undefined;
+    const room = mp.getCurrentRoom();
+    if (!level || !room || (room.hazardLevel ?? 'normal') === level) return;
+    void mp.updateRoomConfig(room.mode, room.raceTargetMeters, level);
   });
 });
 
@@ -1304,7 +1376,7 @@ btnMpCreate.addEventListener('click', async () => {
     selectedMode === 'survival' || selectedMode === 'puzzle' ? selectedMode : 'race';
   btnMpCreate.disabled = true;
   btnMpCreate.textContent = '建立中…';
-  await mp.createRoom(nick, mpMode, selectedRaceTarget);
+  await mp.createRoom(nick, mpMode, selectedRaceTarget, selectedHazard);
   btnMpCreate.disabled = false;
   btnMpCreate.textContent = '建立新房間';
 });

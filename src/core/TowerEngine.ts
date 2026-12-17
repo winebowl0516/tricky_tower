@@ -4,18 +4,22 @@ import {
   CONTROL,
   DROP_FAIL_Y,
   HALF_BLOCK,
+  HAZARDS,
   PHYSICS,
   PIXELS_PER_METER,
+  PLATFORM_HALF_WIDTH,
   PLATFORM_HEIGHT,
   PLATFORM_WIDTH,
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
 import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_COLLIDERS } from './pieces';
-import { createRandomSeed, PieceBag } from './rng';
+import { createRandomSeed, PieceBag, SeededRng } from './rng';
 import type {
   ActivePieceSnapshot,
   GameConfig,
+  HazardKind,
+  HazardSnapshot,
   PieceKind,
   PieceSnapshot,
   RoundEndReason,
@@ -88,6 +92,16 @@ export class TowerEngine {
   private puzzleScore = 0;
   private endReason: RoundEndReason = null;
   private bag: PieceBag;
+  private hazardRng: SeededRng;
+  private hazardCooldown = 0;
+  private hazardKind: HazardKind | null = null;
+  private lastHazardKind: HazardKind | null = null;
+  private hazardPhase: 'none' | 'warning' | 'active' = 'none';
+  private hazardTimer = 0;
+  private hazardDuration = 1;
+  private hazardDirection: -1 | 1 = 1;
+  private hazardStrikeX = 0;
+  private hazardFlashAlpha = 0;
   private nextId = 1;
   private stacked: StackedPiece[] = [];
   private active: ActivePieceState | null = null;
@@ -115,9 +129,12 @@ export class TowerEngine {
       mode: config?.mode ?? 'race',
       raceTargetMeters: config?.raceTargetMeters ?? RULES.raceTargets[0],
       maxLives: config?.maxLives ?? RULES.survivalLives,
+      hazardLevel: config?.hazardLevel ?? 'normal',
     };
     this.lives = this.config.maxLives;
     this.bag = new PieceBag(this.seed);
+    this.hazardRng = new SeededRng(`${this.seed}_HAZARD`);
+    this.resetHazardState();
 
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: PHYSICS.gravityY, scale: 0.001 },
@@ -190,6 +207,7 @@ export class TowerEngine {
         mode: newConfig.mode ?? this.config.mode,
         raceTargetMeters: newConfig.raceTargetMeters ?? this.config.raceTargetMeters,
         maxLives: newConfig.maxLives ?? this.config.maxLives,
+        hazardLevel: newConfig.hazardLevel ?? this.config.hazardLevel,
       };
     }
     this.lives = this.config.maxLives;
@@ -198,6 +216,8 @@ export class TowerEngine {
       this.seed = newSeed.trim().length > 0 ? newSeed.trim().toUpperCase() : createRandomSeed();
     }
     this.bag = new PieceBag(this.seed);
+    this.hazardRng = new SeededRng(`${this.seed}_HAZARD`);
+    this.resetHazardState();
     Matter.Engine.clear(this.engine);
 
     this.spawnNextPiece();
@@ -315,10 +335,13 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 進行中才計時與更新空中方塊
+    // 1. 進行中才計時、更新地圖干擾與空中方塊
     if (this.status === 'playing') {
       this.elapsedSeconds += dt;
+      this.updateHazards(dt);
       this.updateActivePiece(dt);
+    } else if (this.hazardFlashAlpha > 0) {
+      this.hazardFlashAlpha = Math.max(0, this.hazardFlashAlpha - dt * 2.5);
     }
 
     // 2. 推進 Matter.js 物理世界（交給原生休眠機制處理靜止，不人為介入速度阻尼）
@@ -390,6 +413,8 @@ export class TowerEngine {
       puzzleLaserMeters: this.puzzleLaserMeters,
       puzzleScore: this.puzzleScore,
       endReason: this.endReason,
+      hazardLevel: this.config.hazardLevel,
+      hazard: this.getHazardSnapshot(),
       stacked: stackedSnapshots,
       active: activeSnapshot,
       nextKind: this.bag.peek(),
@@ -645,6 +670,186 @@ export class TowerEngine {
     this.placedCount += 1;
     this.active = null;
     this.spawnTimer = CONTROL.spawnDelay;
+  }
+
+  private resetHazardState(): void {
+    this.hazardKind = null;
+    this.lastHazardKind = null;
+    this.hazardPhase = 'none';
+    this.hazardTimer = 0;
+    this.hazardDuration = 1;
+    this.hazardDirection = 1;
+    this.hazardStrikeX = 0;
+    this.hazardFlashAlpha = 0;
+    this.hazardCooldown =
+      this.config.hazardLevel === 'chaos'
+        ? HAZARDS.chaos.initialGraceSec
+        : HAZARDS.normal.initialGraceSec;
+  }
+
+  private getHazardSnapshot(): HazardSnapshot {
+    return {
+      kind: this.hazardKind,
+      phase: this.hazardPhase,
+      progress: this.hazardDuration > 0 ? Math.min(1, this.hazardTimer / this.hazardDuration) : 0,
+      direction: this.hazardDirection,
+      strikeX: this.hazardStrikeX,
+      flashAlpha: this.hazardFlashAlpha,
+    };
+  }
+
+  private updateHazards(dt: number): void {
+    if (this.hazardFlashAlpha > 0) {
+      this.hazardFlashAlpha = Math.max(0, this.hazardFlashAlpha - dt * 2.6);
+    }
+    if (this.config.hazardLevel === 'off') return;
+
+    const tuning = this.config.hazardLevel === 'chaos' ? HAZARDS.chaos : HAZARDS.normal;
+
+    if (this.hazardPhase === 'none') {
+      this.hazardCooldown -= dt;
+      if (this.hazardCooldown <= 0) {
+        this.startNextHazardWarning();
+      }
+      return;
+    }
+
+    this.hazardTimer += dt;
+
+    if (this.hazardPhase === 'warning') {
+      if (this.hazardTimer >= this.hazardDuration && this.hazardKind) {
+        this.hazardPhase = 'active';
+        this.hazardTimer = 0;
+        if (this.hazardKind === 'wind') {
+          this.hazardDuration = HAZARDS.durations.windActive;
+          this.wakeAllStacked();
+        } else if (this.hazardKind === 'lightning') {
+          this.hazardDuration = HAZARDS.durations.lightningActive;
+          this.triggerLightningStrike(tuning.lightningImpulseX, tuning.lightningImpulseY);
+        } else {
+          this.hazardDuration = HAZARDS.durations.fogActive;
+        }
+        this.events.onHazardEvent?.({
+          kind: this.hazardKind,
+          phase: 'active',
+          strikeX: this.hazardStrikeX,
+        });
+      }
+      return;
+    }
+
+    // phase === 'active'
+    if (this.hazardKind === 'wind') {
+      this.applyWind(dt, tuning.windForce, tuning.windActiveDriftPxPerSec);
+    }
+
+    if (this.hazardTimer >= this.hazardDuration) {
+      this.hazardKind = null;
+      this.hazardPhase = 'none';
+      this.hazardTimer = 0;
+      const span = tuning.maxCooldownSec - tuning.minCooldownSec;
+      this.hazardCooldown = tuning.minCooldownSec + this.hazardRng.next() * span;
+    }
+  }
+
+  private startNextHazardWarning(): void {
+    const all: HazardKind[] = ['wind', 'lightning', 'fog'];
+    const pool = this.lastHazardKind ? all.filter((k) => k !== this.lastHazardKind) : all;
+    const picked = pool[Math.floor(this.hazardRng.next() * pool.length)];
+
+    this.hazardKind = picked;
+    this.lastHazardKind = picked;
+    this.hazardPhase = 'warning';
+    this.hazardTimer = 0;
+    this.hazardDirection = this.hazardRng.next() < 0.5 ? -1 : 1;
+
+    if (picked === 'wind') {
+      this.hazardDuration = HAZARDS.durations.windWarning;
+    } else if (picked === 'lightning') {
+      this.hazardDuration = HAZARDS.durations.lightningWarning;
+      // 鎖定高處方塊附近（若有），否則在底座寬度內隨機選點
+      const highBlocks = this.stacked.filter((item) => item.body.position.y < -BLOCK_SIZE * 0.5);
+      if (highBlocks.length >= 2) {
+        const sorted = [...highBlocks].sort((a, b) => a.body.position.y - b.body.position.y);
+        const target = sorted[Math.floor(this.hazardRng.next() * Math.min(3, sorted.length))];
+        const jitter = (this.hazardRng.next() - 0.5) * BLOCK_SIZE * 1.4;
+        this.hazardStrikeX = Math.max(
+          -PLATFORM_HALF_WIDTH,
+          Math.min(PLATFORM_HALF_WIDTH, target.body.position.x + jitter)
+        );
+      } else {
+        this.hazardStrikeX = (this.hazardRng.next() * 2 - 1) * (PLATFORM_HALF_WIDTH - BLOCK_SIZE * 0.5);
+      }
+    } else {
+      this.hazardDuration = HAZARDS.durations.fogWarning;
+    }
+
+    this.events.onHazardEvent?.({
+      kind: picked,
+      phase: 'warning',
+      strikeX: this.hazardStrikeX,
+    });
+  }
+
+  private applyWind(dt: number, baseForce: number, activeDriftPxPerSec: number): void {
+    const dir = this.hazardDirection;
+    // 陣風強度採柔和正弦波（頭尾漸強漸弱）
+    const env = Math.sin(Math.min(1, this.hazardTimer / Math.max(0.1, this.hazardDuration)) * Math.PI);
+    const strength = 0.35 + 0.65 * env;
+
+    // 1. 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響）
+    for (const item of this.stacked) {
+      const heightPx = -item.body.position.y;
+      if (heightPx < BLOCK_SIZE * 1.2) continue;
+      if (item.body.isSleeping) Matter.Sleeping.set(item.body, false);
+      const heightFactor = Math.min(2.2, (heightPx - BLOCK_SIZE) / (BLOCK_SIZE * 6));
+      Matter.Body.applyForce(item.body, item.body.position, {
+        x: dir * baseForce * strength * heightFactor * item.body.mass,
+        y: 0,
+      });
+    }
+
+    // 2. 空中操控方塊輕微漂移（急墜與觸地緩衝時不漂移）
+    if (this.active && !this.active.isHardDropping && this.active.lockTimer === 0) {
+      const drift = dir * activeDriftPxPerSec * strength * dt;
+      const bounds = getPieceLocalBounds(this.active.kind, this.active.rotationSteps * HALF_PI);
+      const minX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
+      const maxX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
+      const nextTarget = Math.max(minX, Math.min(maxX, this.active.targetX + drift));
+      const nextX = Math.max(minX, Math.min(maxX, this.active.x + drift));
+      if (!this.wouldCollide(this.active.kind, nextX, this.active.y, this.active.rotationSteps, true)) {
+        this.active.x = nextX;
+        this.active.targetX = nextTarget;
+      }
+    }
+  }
+
+  private triggerLightningStrike(impulseX: number, impulseY: number): void {
+    this.hazardFlashAlpha = 0.72;
+    this.wakeAllStacked();
+
+    // 找出閃電落點附近最上方的 1 塊方塊施加震飛衝量
+    let hitItem: StackedPiece | null = null;
+    for (const item of this.stacked) {
+      const dx = Math.abs(item.body.position.x - this.hazardStrikeX);
+      if (dx <= BLOCK_SIZE * 1.25) {
+        if (!hitItem || item.body.position.y < hitItem.body.position.y) {
+          hitItem = item;
+        }
+      }
+    }
+
+    if (hitItem) {
+      const pushDir =
+        hitItem.body.position.x >= this.hazardStrikeX
+          ? 1
+          : -1;
+      Matter.Body.setVelocity(hitItem.body, {
+        x: hitItem.body.velocity.x + pushDir * impulseX,
+        y: hitItem.body.velocity.y + impulseY,
+      });
+      Matter.Body.setAngularVelocity(hitItem.body, hitItem.body.angularVelocity + pushDir * 0.09);
+    }
   }
 
   private wakeAllStacked(): void {

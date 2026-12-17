@@ -102,6 +102,9 @@
       <!-- 聯機等待其他玩家結算橫幅 -->
       <div id="spectate-banner" class="spectate-banner hidden"></div>
 
+      <!-- 地圖干擾（天氣事件）預警橫幅 -->
+      <div id="hazard-banner" class="hazard-banner hidden" aria-live="polite"></div>
+
       <!-- 練習／暫停／結算／聯機／排行榜覆蓋層 -->
       <div id="overlay" class="overlay">
         <div class="overlay-card">
@@ -144,6 +147,15 @@
               </div>
             </div>
 
+            <div class="race-targets">
+              <span class="race-label">地圖干擾</span>
+              <div class="race-pills">
+                <button class="hazard-pill" data-hazard="off" type="button">🌤️ 無</button>
+                <button class="hazard-pill active" data-hazard="normal" type="button">🌪️ 標準</button>
+                <button class="hazard-pill" data-hazard="chaos" type="button">⛈️ 狂暴</button>
+              </div>
+            </div>
+
             <div id="mode-record" class="mode-record">最佳通關：尚無紀錄</div>
           </div>
 
@@ -182,6 +194,11 @@
                 <button class="mp-race-pill active" data-mp-target="15" type="button">15m</button>
                 <button class="mp-race-pill" data-mp-target="25" type="button">25m</button>
                 <button class="mp-race-pill" data-mp-target="40" type="button">40m</button>
+              </div>
+              <div class="race-pills mp-race-pills">
+                <button class="mp-hazard-pill" data-mp-hazard="off" type="button">🌤️ 無干擾</button>
+                <button class="mp-hazard-pill active" data-mp-hazard="normal" type="button">🌪️ 標準</button>
+                <button class="mp-hazard-pill" data-mp-hazard="chaos" type="button">⛈️ 狂暴</button>
               </div>
             </div>
             <div id="mp-guest-config" class="mode-record hidden">模式：🏁 競速 15m</div>

@@ -9,7 +9,7 @@ import {
   type Unsubscribe,
 } from 'firebase/database';
 import { createRandomSeed } from '../core/rng';
-import type { TowerSnapshot } from '../core/types';
+import type { HazardLevel, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
 import {
   encodeCompactSnapshot,
@@ -92,7 +92,8 @@ export class MultiplayerManager {
   async createRoom(
     nickname: string,
     mode: MultiplayerMode,
-    raceTargetMeters: number
+    raceTargetMeters: number,
+    hazardLevel: HazardLevel = 'normal'
   ): Promise<boolean> {
     try {
       const user = await ensureSignedIn();
@@ -121,6 +122,7 @@ export class MultiplayerManager {
         status: 'waiting',
         mode,
         raceTargetMeters,
+        hazardLevel,
         seed: createRandomSeed(),
         startAt: 0,
         roundId: 0,
@@ -187,11 +189,20 @@ export class MultiplayerManager {
     }
   }
 
-  async updateRoomConfig(mode: MultiplayerMode, raceTargetMeters: number): Promise<void> {
+  async updateRoomConfig(
+    mode: MultiplayerMode,
+    raceTargetMeters: number,
+    hazardLevel?: HazardLevel
+  ): Promise<void> {
     if (!this.isHost() || !this.currentCode) return;
     if (this.currentRoom?.status !== 'waiting') return;
     try {
-      await update(ref(db, `rooms/${this.currentCode}`), { mode, raceTargetMeters });
+      const payload: { mode: MultiplayerMode; raceTargetMeters: number; hazardLevel?: HazardLevel } = {
+        mode,
+        raceTargetMeters,
+      };
+      if (hazardLevel) payload.hazardLevel = hazardLevel;
+      await update(ref(db, `rooms/${this.currentCode}`), payload);
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '更新房間模式失敗'));
     }

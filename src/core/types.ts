@@ -4,6 +4,26 @@ export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L';
 /** 遊戲模式：競速、生存、益智（下降死亡線）、無盡練習 */
 export type GameMode = 'race' | 'survival' | 'puzzle' | 'endless';
 
+/** 地圖環境干擾強度 */
+export type HazardLevel = 'off' | 'normal' | 'chaos';
+
+/** 地圖干擾事件類型 */
+export type HazardKind = 'wind' | 'lightning' | 'fog';
+
+/** 目前地圖干擾事件快照 */
+export interface HazardSnapshot {
+  kind: HazardKind | null;
+  phase: 'none' | 'warning' | 'active';
+  /** 目前階段進度（0 ~ 1） */
+  progress: number;
+  /** 風向（-1 往左，1 往右） */
+  direction: -1 | 1;
+  /** 閃電落點 X（世界座標） */
+  strikeX: number;
+  /** 閃電擊中瞬間的畫面閃光強度（0 ~ 1） */
+  flashAlpha: number;
+}
+
 /** 單局勝負狀態 */
 export type RoundStatus = 'playing' | 'won' | 'lost';
 
@@ -17,6 +37,8 @@ export interface GameConfig {
   raceTargetMeters: number;
   /** 生存模式最大愛心數 */
   maxLives: number;
+  /** 地圖環境干擾強度 */
+  hazardLevel: HazardLevel;
 }
 
 /** 相對於質心的方格座標（單位：格） */
@@ -78,6 +100,10 @@ export interface TowerSnapshot {
   puzzleScore: number;
   /** 本局結束原因 */
   endReason: RoundEndReason;
+  /** 地圖干擾強度 */
+  hazardLevel: HazardLevel;
+  /** 目前地圖干擾事件狀態 */
+  hazard: HazardSnapshot;
   stacked: PieceSnapshot[];
   active: ActivePieceSnapshot | null;
   nextKind: PieceKind;
@@ -106,4 +132,5 @@ export interface TowerEvents {
   onNewBest?: (heightMeters: number) => void;
   onHoldTick?: (secondsLeft: number) => void;
   onRoundEnd?: (result: { status: 'won' | 'lost'; snapshot: TowerSnapshot }) => void;
+  onHazardEvent?: (info: { kind: HazardKind; phase: 'warning' | 'active'; strikeX?: number }) => void;
 }

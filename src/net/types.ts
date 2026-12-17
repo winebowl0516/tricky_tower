@@ -1,5 +1,5 @@
 import { RULES } from '../core/constants';
-import type { GameMode, PieceKind, RoundStatus, TowerSnapshot } from '../core/types';
+import type { GameMode, HazardLevel, PieceKind, RoundStatus, TowerSnapshot } from '../core/types';
 
 export type RoomStatus = 'waiting' | 'playing';
 export type MultiplayerMode = Extract<GameMode, 'race' | 'survival' | 'puzzle'>;
@@ -49,6 +49,7 @@ export interface RoomData {
   status: RoomStatus;
   mode: MultiplayerMode;
   raceTargetMeters: number;
+  hazardLevel?: HazardLevel;
   seed: string;
   /** 伺服器校正後的開賽時間戳（用於全房同步 3-2-1 倒數） */
   startAt: number;
@@ -149,6 +150,15 @@ export function decodeCompactSnapshot(
     puzzleLaserMeters: compact.pl ?? RULES.puzzleStartMeters,
     puzzleScore: compact.sc ?? 0,
     endReason: null,
+    hazardLevel: 'off',
+    hazard: {
+      kind: null,
+      phase: 'none',
+      progress: 0,
+      direction: 1,
+      strikeX: 0,
+      flashAlpha: 0,
+    },
     stacked,
     active,
     nextKind: 'I',

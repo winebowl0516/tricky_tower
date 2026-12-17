@@ -61,6 +61,36 @@ export const RULES = {
   puzzleDropRate: 0.12,
 } as const;
 
+/** 地圖環境干擾參數 */
+export const HAZARDS = {
+  normal: {
+    initialGraceSec: 9.0,
+    minCooldownSec: 8.5,
+    maxCooldownSec: 13.0,
+    windForce: 0.00028,
+    windActiveDriftPxPerSec: 18,
+    lightningImpulseX: 2.8,
+    lightningImpulseY: -2.2,
+  },
+  chaos: {
+    initialGraceSec: 5.5,
+    minCooldownSec: 4.8,
+    maxCooldownSec: 7.8,
+    windForce: 0.00048,
+    windActiveDriftPxPerSec: 32,
+    lightningImpulseX: 4.2,
+    lightningImpulseY: -3.2,
+  },
+  durations: {
+    windWarning: 1.6,
+    windActive: 4.6,
+    lightningWarning: 2.1,
+    lightningActive: 0.55,
+    fogWarning: 1.2,
+    fogActive: 5.5,
+  },
+} as const;
+
 /** 空中操控速度（像素 / 秒） */
 export const CONTROL = {
   normalFallSpeed: 108,
