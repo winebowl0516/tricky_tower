@@ -61,7 +61,7 @@
             <button id="btn-lowfx" class="icon-btn" type="button" title="切換省效能模式（關閉毛玻璃與陰影）" aria-label="切換省效能模式">
               ⚡
             </button>
-            <button id="btn-pause" class="icon-btn" type="button" title="暫停 (P)" aria-label="暫停">
+            <button id="btn-pause" class="icon-btn" type="button" title="暫停 / 選單 (P)" aria-label="暫停">
               ⏸️
             </button>
             <button id="btn-restart" class="icon-btn" type="button" title="重新開始 (R)" aria-label="重新開始">
@@ -71,11 +71,14 @@
         </div>
       </header>
 
-      <!-- 左下角輕量操作提示與種子資訊 -->
+      <!-- 右側對手即時迷你高塔面板（多人對戰時顯示，最多 3 位） -->
+      <aside id="opponents-panel" class="opponents-panel hidden" aria-label="對手即時高塔"></aside>
+
+      <!-- 左下角輕量操作提示與種子／房號資訊 -->
       <aside class="hud-bottom-left">
-        <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序（供未來聯機同步使用）">
+        <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序">
           <span id="hud-mode-badge" class="mode-tag">🏁 競速 15m</span>
-          <span>種子</span>
+          <span id="hud-seed-label">種子</span>
           <code id="hud-seed">------</code>
         </div>
         <div class="controls-hint">
@@ -87,14 +90,19 @@
         </div>
       </aside>
 
-      <!-- 開始／暫停／結算覆蓋層 -->
+      <!-- 全房同步 3-2-1 倒數大字 -->
+      <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
+        <span id="countdown-text">3</span>
+      </div>
+
+      <!-- 單人／暫停／結算／聯機大廳覆蓋層 -->
       <div id="overlay" class="overlay">
         <div class="overlay-card">
-          <div id="overlay-badge" class="badge">單人挑戰 · Phase 1.5</div>
+          <div id="overlay-badge" class="badge">單人／聯機 · Phase 2</div>
           <h1 id="overlay-title" class="title">TRICKY TOWER</h1>
           <p id="overlay-subtitle" class="subtitle">物理疊高塔 · 奇巧高塔</p>
 
-          <!-- 模式選擇器（開始選單顯示） -->
+          <!-- 1. 單人模式選擇器 -->
           <div id="mode-selector" class="mode-selector">
             <div class="mode-tabs" role="tablist" aria-label="選擇遊戲模式">
               <button class="mode-tab active" data-mode="race" type="button" role="tab">🏁 競速</button>
@@ -114,10 +122,57 @@
             <div id="mode-record" class="mode-record">最佳通關：尚無紀錄</div>
           </div>
 
-          <!-- 結算數據（勝負結束時顯示） -->
+          <!-- 2. 多人聯機大廳（建立／加入房間） -->
+          <div id="mp-lobby-panel" class="mp-panel hidden">
+            <div class="mp-field">
+              <label for="input-nickname">你的暱稱</label>
+              <input id="input-nickname" type="text" maxlength="12" placeholder="例如：高塔大師" />
+            </div>
+
+            <div class="mp-divider"><span>加入朋友的房間</span></div>
+            <div class="mp-join-row">
+              <input id="input-room-code" type="text" maxlength="4" placeholder="4 碼房號" />
+              <button id="btn-mp-join" class="btn btn-primary btn-compact" type="button">加入</button>
+            </div>
+
+            <div class="mp-divider"><span>或自己當房主（2～4 人）</span></div>
+            <button id="btn-mp-create" class="btn btn-mp" type="button">建立新房間</button>
+          </div>
+
+          <!-- 3. 多人房間等待室 -->
+          <div id="mp-room-panel" class="mp-panel hidden">
+            <div class="room-code-box" id="room-code-copy" title="點擊複製房號">
+              <span class="room-code-label">房號（點擊複製）</span>
+              <strong id="room-code-display">----</strong>
+              <span id="room-copy-hint" class="room-copy-hint">分享給朋友即可加入</span>
+            </div>
+
+            <div id="mp-host-config" class="mp-host-config">
+              <div class="mode-tabs mp-mode-tabs">
+                <button class="mp-mode-tab active" data-mp-mode="race" type="button">🏁 競速</button>
+                <button class="mp-mode-tab" data-mp-mode="survival" type="button">❤️ 生存</button>
+              </div>
+              <div id="mp-race-targets" class="race-pills mp-race-pills">
+                <button class="mp-race-pill active" data-mp-target="15" type="button">15m</button>
+                <button class="mp-race-pill" data-mp-target="25" type="button">25m</button>
+                <button class="mp-race-pill" data-mp-target="40" type="button">40m</button>
+              </div>
+            </div>
+            <div id="mp-guest-config" class="mode-record hidden">模式：🏁 競速 15m</div>
+
+            <div class="player-list-wrap">
+              <div class="player-list-header">
+                <span>房間玩家</span>
+                <span id="room-player-count">1 / 4</span>
+              </div>
+              <ul id="room-player-list" class="player-list"></ul>
+            </div>
+          </div>
+
+          <!-- 4. 結算數據（單人與聯機共用） -->
           <div id="result-panel" class="result-panel hidden">
             <div id="result-new-record" class="new-record-pill hidden">✨ NEW RECORD!</div>
-            <div class="result-grid">
+            <div id="result-grid" class="result-grid">
               <div class="result-item">
                 <span id="res-1-label">通關時間</span>
                 <strong id="res-1-val">00:00.0</strong>
@@ -131,25 +186,25 @@
                 <strong id="res-3-val">0</strong>
               </div>
             </div>
+            <ul id="result-ranking" class="player-list hidden"></ul>
           </div>
 
+          <!-- 聯機錯誤訊息 -->
+          <p id="mp-error" class="mp-error hidden"></p>
+
           <p id="overlay-desc" class="desc">
-            最先將高塔穩定疊過終點線並撐住 2 秒即過關！挑戰你的最快紀錄。
+            將高塔穩定疊過終點線並撐住 2 秒即過關！挑戰你的最快紀錄。
           </p>
 
           <div class="overlay-actions">
-            <button id="btn-start" class="btn btn-primary" type="button">開始挑戰</button>
+            <button id="btn-start" class="btn btn-primary" type="button">開始蓋塔</button>
+            <button id="btn-mp-start" class="btn btn-mp hidden" type="button">開始對戰</button>
+            <button id="btn-mp-back-room" class="btn btn-primary hidden" type="button">回到房間再來一局</button>
             <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
             <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換遊戲模式</button>
-            <button
-              id="btn-multiplayer"
-              class="btn btn-disabled"
-              type="button"
-              disabled
-              title="第二階段將串接 Firebase Realtime Database 實現線上對戰"
-            >
-              多人聯機（第二階段 · Firebase）
-            </button>
+            <button id="btn-multiplayer" class="btn btn-mp" type="button">🌐 多人聯機對戰（Firebase）</button>
+            <button id="btn-mp-leave" class="btn btn-danger hidden" type="button">離開房間</button>
+            <button id="btn-mp-back-menu" class="btn btn-secondary hidden" type="button">返回單人選單</button>
           </div>
 
           <div id="overlay-seed-row" class="overlay-seed-row">

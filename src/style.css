@@ -542,6 +542,357 @@ body,
   font-size: 13.5px;
 }
 
+.btn-mp {
+  background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(168, 85, 247, 0.36);
+}
+
+.btn-mp:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-mp:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-danger {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fecdd3;
+  border: 1px solid rgba(251, 113, 133, 0.5);
+}
+
+.btn-danger:hover {
+  background: rgba(244, 63, 94, 0.35);
+}
+
+.btn-compact {
+  width: auto;
+  padding: 10px 18px;
+  white-space: nowrap;
+}
+
+/* 多人聯機大廳與房間面板 */
+.mp-panel {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mp-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.mp-field label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.mp-field input,
+.mp-join-row input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  user-select: text;
+}
+
+.mp-join-row {
+  display: flex;
+  gap: 8px;
+}
+
+.mp-join-row input {
+  font-family: 'Fredoka', monospace;
+  font-size: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  text-align: center;
+}
+
+.mp-field input:focus,
+.mp-join-row input:focus {
+  border-color: #c084fc;
+}
+
+.mp-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: 2px 0;
+}
+
+.mp-divider::before,
+.mp-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.room-code-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px dashed rgba(216, 180, 254, 0.65);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.room-code-box:hover {
+  background: rgba(168, 85, 247, 0.26);
+}
+
+.room-code-label {
+  font-size: 11px;
+  color: #e9d5ff;
+  font-weight: 700;
+}
+
+.room-code-box strong {
+  font-family: 'Fredoka', monospace;
+  font-size: 34px;
+  letter-spacing: 0.22em;
+  color: #fef08a;
+  line-height: 1.15;
+  padding-left: 0.22em;
+}
+
+.room-copy-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mp-host-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mp-mode-tabs {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.mp-mode-tab {
+  padding: 7px 6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mp-mode-tab.active {
+  background: rgba(168, 85, 247, 0.35);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(216, 180, 254, 0.7);
+}
+
+.mp-race-pills {
+  justify-content: center;
+}
+
+.mp-race-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-muted);
+  font-family: 'Fredoka', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mp-race-pill.active {
+  border-color: rgba(250, 204, 21, 0.85);
+  background: rgba(250, 204, 21, 0.2);
+  color: #fef08a;
+}
+
+.player-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.player-list-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.player-list {
+  width: 100%;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.player-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.player-list li.is-me {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.player-list li.is-winner {
+  border-color: rgba(250, 204, 21, 0.75);
+  background: rgba(250, 204, 21, 0.16);
+}
+
+.player-list .pl-meta {
+  font-family: 'Fredoka', 'Noto Sans TC', sans-serif;
+  font-size: 12.5px;
+  color: #fde68a;
+}
+
+.mp-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* 右側對手即時迷你高塔面板 */
+.opponents-panel {
+  position: absolute;
+  top: 118px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.opp-card {
+  width: 136px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.opp-card.opp-lost {
+  opacity: 0.62;
+  border-color: rgba(251, 113, 133, 0.6);
+}
+
+.opp-card.opp-won {
+  border-color: rgba(250, 204, 21, 0.9);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.45);
+}
+
+.opp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.opp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 72px;
+}
+
+.opp-stat {
+  font-family: 'Fredoka', sans-serif;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.opp-canvas-wrap {
+  position: relative;
+  width: 136px;
+  height: 152px;
+}
+
+.opp-canvas-wrap canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.opp-status-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #fef08a;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* 全房同步 3-2-1 倒數大字 */
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.countdown-overlay span {
+  font-family: 'Fredoka', 'Noto Sans TC', sans-serif;
+  font-size: 110px;
+  font-weight: 700;
+  color: #fef08a;
+  text-shadow: 0 10px 32px rgba(15, 23, 42, 0.7), 0 0 24px rgba(250, 204, 21, 0.55);
+}
+
 .overlay-seed-row {
   margin-top: 18px;
   display: flex;
@@ -644,5 +995,20 @@ body,
 
   .next-box {
     display: none;
+  }
+
+  .opponents-panel {
+    top: 84px;
+    right: 8px;
+    gap: 6px;
+  }
+
+  .opp-card {
+    width: 92px;
+  }
+
+  .opp-canvas-wrap {
+    width: 92px;
+    height: 104px;
   }
 }

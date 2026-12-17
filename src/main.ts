@@ -5,16 +5,44 @@ import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
 import type { GameMode, PieceKind, TowerSnapshot } from './core/types';
 import { InputManager } from './input/InputManager';
+import { MultiplayerManager } from './net/MultiplayerManager';
+import {
+  decodeCompactSnapshot,
+  type MultiplayerMode,
+  type RoomData,
+  type RoomPlayer,
+} from './net/types';
 import { TowerRenderer } from './render/TowerRenderer';
 
 const STORAGE_RECORDS_KEY = 'tricky_tower_records_v2';
 const STORAGE_LOWFX_KEY = 'tricky_tower_low_fx_v1';
+const STORAGE_NICK_KEY = 'tricky_tower_nickname_v1';
+
+type ScreenState =
+  | 'menu'
+  | 'playing'
+  | 'paused'
+  | 'result'
+  | 'mp-lobby'
+  | 'mp-room'
+  | 'mp-countdown'
+  | 'mp-spectating'
+  | 'mp-result';
 
 interface SavedRecords {
   endlessBestMeters: number;
   survivalBestMeters: number;
-  /** 競速模式各目標高度的最快通關秒數 */
   raceBestSeconds: Record<string, number>;
+}
+
+interface OpponentView {
+  card: HTMLElement;
+  nameEl: HTMLElement;
+  statEl: HTMLElement;
+  pillEl: HTMLElement;
+  canvas: HTMLCanvasElement;
+  renderer: TowerRenderer;
+  lastTimestamp: number;
 }
 
 function getRequiredEl<T extends HTMLElement>(id: string): T {
@@ -26,6 +54,9 @@ function getRequiredEl<T extends HTMLElement>(id: string): T {
 const appEl = getRequiredEl<HTMLElement>('app');
 const canvas = getRequiredEl<HTMLCanvasElement>('game-canvas');
 const nextCanvas = getRequiredEl<HTMLCanvasElement>('next-canvas');
+const opponentsPanel = getRequiredEl<HTMLElement>('opponents-panel');
+const countdownOverlay = getRequiredEl<HTMLElement>('countdown-overlay');
+const countdownText = getRequiredEl<HTMLElement>('countdown-text');
 
 // HUD 元素
 const hudHeight = getRequiredEl<HTMLElement>('hud-height');
@@ -37,9 +68,11 @@ const hudLives = getRequiredEl<HTMLElement>('hud-lives');
 const hudBestLabel = getRequiredEl<HTMLElement>('hud-best-label');
 const hudBest = getRequiredEl<HTMLElement>('hud-best');
 const hudBestUnit = getRequiredEl<HTMLElement>('hud-best-unit');
+const cardBest = getRequiredEl<HTMLElement>('card-best');
 const hudPlaced = getRequiredEl<HTMLElement>('hud-placed');
 const cardDropped = getRequiredEl<HTMLElement>('card-dropped');
 const hudDropped = getRequiredEl<HTMLElement>('hud-dropped');
+const hudSeedLabel = getRequiredEl<HTMLElement>('hud-seed-label');
 const hudSeed = getRequiredEl<HTMLElement>('hud-seed');
 const hudModeBadge = getRequiredEl<HTMLElement>('hud-mode-badge');
 
@@ -52,8 +85,27 @@ const overlayDesc = getRequiredEl<HTMLElement>('overlay-desc');
 const modeSelector = getRequiredEl<HTMLElement>('mode-selector');
 const raceTargetRow = getRequiredEl<HTMLElement>('race-target-row');
 const modeRecord = getRequiredEl<HTMLElement>('mode-record');
+
+// 聯機面板元素
+const mpLobbyPanel = getRequiredEl<HTMLElement>('mp-lobby-panel');
+const mpRoomPanel = getRequiredEl<HTMLElement>('mp-room-panel');
+const mpError = getRequiredEl<HTMLElement>('mp-error');
+const inputNickname = getRequiredEl<HTMLInputElement>('input-nickname');
+const inputRoomCode = getRequiredEl<HTMLInputElement>('input-room-code');
+const roomCodeCopy = getRequiredEl<HTMLElement>('room-code-copy');
+const roomCodeDisplay = getRequiredEl<HTMLElement>('room-code-display');
+const roomCopyHint = getRequiredEl<HTMLElement>('room-copy-hint');
+const mpHostConfig = getRequiredEl<HTMLElement>('mp-host-config');
+const mpGuestConfig = getRequiredEl<HTMLElement>('mp-guest-config');
+const mpRaceTargets = getRequiredEl<HTMLElement>('mp-race-targets');
+const roomPlayerCount = getRequiredEl<HTMLElement>('room-player-count');
+const roomPlayerList = getRequiredEl<HTMLUListElement>('room-player-list');
+
+// 結算元素
 const resultPanel = getRequiredEl<HTMLElement>('result-panel');
 const resultNewRecord = getRequiredEl<HTMLElement>('result-new-record');
+const resultGrid = getRequiredEl<HTMLElement>('result-grid');
+const resultRanking = getRequiredEl<HTMLUListElement>('result-ranking');
 const res1Label = getRequiredEl<HTMLElement>('res-1-label');
 const res1Val = getRequiredEl<HTMLElement>('res-1-val');
 const res2Label = getRequiredEl<HTMLElement>('res-2-label');
@@ -61,11 +113,19 @@ const res2Val = getRequiredEl<HTMLElement>('res-2-val');
 const res3Label = getRequiredEl<HTMLElement>('res-3-label');
 const res3Val = getRequiredEl<HTMLElement>('res-3-val');
 const overlaySeedRow = getRequiredEl<HTMLElement>('overlay-seed-row');
+const inputSeed = getRequiredEl<HTMLInputElement>('input-seed');
 
+// 按鈕元素
 const btnStart = getRequiredEl<HTMLButtonElement>('btn-start');
+const btnMpStart = getRequiredEl<HTMLButtonElement>('btn-mp-start');
+const btnMpBackRoom = getRequiredEl<HTMLButtonElement>('btn-mp-back-room');
 const btnNewSeed = getRequiredEl<HTMLButtonElement>('btn-new-seed');
 const btnMenu = getRequiredEl<HTMLButtonElement>('btn-menu');
-const inputSeed = getRequiredEl<HTMLInputElement>('input-seed');
+const btnMultiplayer = getRequiredEl<HTMLButtonElement>('btn-multiplayer');
+const btnMpCreate = getRequiredEl<HTMLButtonElement>('btn-mp-create');
+const btnMpJoin = getRequiredEl<HTMLButtonElement>('btn-mp-join');
+const btnMpLeave = getRequiredEl<HTMLButtonElement>('btn-mp-leave');
+const btnMpBackMenu = getRequiredEl<HTMLButtonElement>('btn-mp-back-menu');
 
 const btnSound = getRequiredEl<HTMLButtonElement>('btn-sound');
 const btnGuides = getRequiredEl<HTMLButtonElement>('btn-guides');
@@ -75,19 +135,32 @@ const btnRestart = getRequiredEl<HTMLButtonElement>('btn-restart');
 
 const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab'));
 const racePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.race-pill'));
+const mpModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-mode-tab'));
+const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-race-pill'));
 
 const sound = new SoundEngine();
 const renderer = new TowerRenderer(canvas);
+const opponentViews = new Map<string, OpponentView>();
 
 let selectedMode: GameMode = 'race';
 let selectedRaceTarget: number = RULES.raceTargets[0];
-let screenState: 'menu' | 'playing' | 'paused' | 'result' = 'menu';
+let screenState: ScreenState = 'menu';
 let showGuides = true;
 let lowFx = loadLowFx();
 let lastNextKind: PieceKind | null = null;
 let needsIdleRedraw = true;
 let brokeRecordThisRound = false;
 let records = loadRecords();
+
+// 聯機狀態追蹤
+let activeRoundId = -1;
+let lastCountdownDisplay = '';
+let mpMenuOpenDuringMatch = false;
+
+const mp = new MultiplayerManager({
+  onRoomUpdate: (room) => handleRoomUpdate(room),
+  onError: (msg) => showMpError(msg),
+});
 
 const engine = new TowerEngine(
   undefined,
@@ -103,20 +176,22 @@ const engine = new TowerEngine(
       renderer.emitDropSplash(x);
     },
     onNewBest: (heightMeters) => {
-      const cfg = engine.getConfig();
-      if (cfg.mode === 'endless' && heightMeters > records.endlessBestMeters) {
-        records.endlessBestMeters = heightMeters;
-        brokeRecordThisRound = true;
-        saveRecords(records);
-      } else if (cfg.mode === 'survival' && heightMeters > records.survivalBestMeters) {
-        records.survivalBestMeters = heightMeters;
-        brokeRecordThisRound = true;
-        saveRecords(records);
+      if (!mp.isInRoom()) {
+        const cfg = engine.getConfig();
+        if (cfg.mode === 'endless' && heightMeters > records.endlessBestMeters) {
+          records.endlessBestMeters = heightMeters;
+          brokeRecordThisRound = true;
+          saveRecords(records);
+        } else if (cfg.mode === 'survival' && heightMeters > records.survivalBestMeters) {
+          records.survivalBestMeters = heightMeters;
+          brokeRecordThisRound = true;
+          saveRecords(records);
+        }
       }
       sound.playNewBest();
     },
     onHoldTick: () => sound.playHoldTick(),
-    onRoundEnd: ({ status, snapshot }) => handleRoundEnd(status, snapshot),
+    onRoundEnd: ({ status, snapshot }) => handleLocalRoundEnd(status, snapshot),
   },
   {
     mode: selectedMode,
@@ -132,10 +207,11 @@ const input = new InputManager({
   onHardDrop: () => engine.hardDrop(),
   onPause: () => handlePauseKey(),
   onRestart: () => {
+    if (mp.isInRoom()) return; // 聯機中禁止單獨重開
     if (screenState === 'menu') return;
-    startRound(false);
+    startSoloRound(false);
   },
-  isPlaying: () => screenState === 'playing',
+  isPlaying: () => screenState === 'playing' && !mpMenuOpenDuringMatch,
 });
 
 function loadRecords(): SavedRecords {
@@ -171,7 +247,7 @@ function saveRecords(next: SavedRecords): void {
   try {
     localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(next));
   } catch {
-    // 忽略無痕模式等儲存錯誤
+    // 忽略儲存錯誤
   }
 }
 
@@ -196,6 +272,22 @@ function applyLowFx(enabled: boolean): void {
   }
 }
 
+function loadNickname(): string {
+  try {
+    return localStorage.getItem(STORAGE_NICK_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveNickname(name: string): void {
+  try {
+    localStorage.setItem(STORAGE_NICK_KEY, name);
+  } catch {
+    // 忽略儲存錯誤
+  }
+}
+
 function formatTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
@@ -208,6 +300,34 @@ function getModeBadgeText(mode: GameMode, target: number): string {
   if (mode === 'race') return `🏁 競速 ${target}m`;
   if (mode === 'survival') return '❤️ 生存';
   return '♾️ 無盡';
+}
+
+function clearMpError(): void {
+  mpError.textContent = '';
+  mpError.classList.add('hidden');
+}
+
+function showMpError(msg: string): void {
+  mpError.textContent = msg;
+  mpError.classList.remove('hidden');
+}
+
+function hideAllOverlaySections(): void {
+  modeSelector.classList.add('hidden');
+  mpLobbyPanel.classList.add('hidden');
+  mpRoomPanel.classList.add('hidden');
+  resultPanel.classList.add('hidden');
+  overlaySeedRow.classList.add('hidden');
+  overlayDesc.classList.remove('hidden');
+
+  btnStart.classList.add('hidden');
+  btnMpStart.classList.add('hidden');
+  btnMpBackRoom.classList.add('hidden');
+  btnNewSeed.classList.add('hidden');
+  btnMenu.classList.add('hidden');
+  btnMultiplayer.classList.add('hidden');
+  btnMpLeave.classList.add('hidden');
+  btnMpBackMenu.classList.add('hidden');
 }
 
 function updateModeSelectorUi(): void {
@@ -239,8 +359,20 @@ function updateModeSelectorUi(): void {
   }
 }
 
+function clearOpponents(): void {
+  opponentsPanel.innerHTML = '';
+  opponentViews.clear();
+  opponentsPanel.classList.add('hidden');
+}
+
 function showMenu(): void {
   screenState = 'menu';
+  mpMenuOpenDuringMatch = false;
+  activeRoundId = -1;
+  countdownOverlay.classList.add('hidden');
+  clearOpponents();
+  clearMpError();
+
   engine.setSoftDrop(false);
   engine.reset(engine.getSeed(), {
     mode: selectedMode,
@@ -249,18 +381,19 @@ function showMenu(): void {
   });
   lastNextKind = null;
 
+  hideAllOverlaySections();
   overlay.classList.remove('hidden');
-  overlayBadge.textContent = '單人挑戰 · Phase 1.5';
+  overlayBadge.textContent = '單人／聯機 · Phase 2';
   overlayBadge.className = 'badge';
   overlayTitle.textContent = 'TRICKY TOWER';
   overlaySubtitle.textContent = '物理疊高塔 · 奇巧高塔';
 
   modeSelector.classList.remove('hidden');
-  resultPanel.classList.add('hidden');
   overlaySeedRow.classList.remove('hidden');
-  btnMenu.classList.add('hidden');
-  btnNewSeed.classList.add('hidden');
+  btnStart.classList.remove('hidden');
   btnStart.textContent = '開始蓋塔';
+  btnMultiplayer.classList.remove('hidden');
+  btnRestart.classList.remove('hidden');
   inputSeed.value = engine.getSeed();
 
   updateModeSelectorUi();
@@ -268,12 +401,94 @@ function showMenu(): void {
   needsIdleRedraw = true;
 }
 
-function showPause(): void {
+function showMpLobby(): void {
+  screenState = 'mp-lobby';
+  mpMenuOpenDuringMatch = false;
+  countdownOverlay.classList.add('hidden');
+  clearOpponents();
+  clearMpError();
+
+  hideAllOverlaySections();
+  overlay.classList.remove('hidden');
+  overlayBadge.textContent = '🌐 線上聯機 · 2～4 人';
+  overlayBadge.className = 'badge';
+  overlayTitle.textContent = '多人對戰大廳';
+  overlaySubtitle.textContent = '透過 Firebase Realtime Database 即時同步';
+  overlayDesc.classList.add('hidden');
+
+  mpLobbyPanel.classList.remove('hidden');
+  btnMpBackMenu.classList.remove('hidden');
+
+  if (!inputNickname.value) {
+    inputNickname.value = loadNickname();
+  }
+  needsIdleRedraw = true;
+}
+
+function showMpRoom(room: RoomData): void {
+  screenState = 'mp-room';
+  mpMenuOpenDuringMatch = false;
+  countdownOverlay.classList.add('hidden');
+  clearOpponents();
+
+  hideAllOverlaySections();
+  overlay.classList.remove('hidden');
+  overlayBadge.textContent = mp.isHost() ? '👑 你是房主' : '🌐 等待房主開始';
+  overlayBadge.className = 'badge';
+  overlayTitle.textContent = '房間等待室';
+  overlaySubtitle.textContent = '全房將使用相同方塊順序同步開蓋';
+  overlayDesc.classList.add('hidden');
+
+  mpRoomPanel.classList.remove('hidden');
+  roomCodeDisplay.textContent = room.code;
+
+  const isHost = mp.isHost();
+  mpHostConfig.classList.toggle('hidden', !isHost);
+  mpGuestConfig.classList.toggle('hidden', isHost);
+
+  if (isHost) {
+    mpModeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mpMode === room.mode));
+    mpRaceTargets.classList.toggle('hidden', room.mode !== 'race');
+    mpRacePills.forEach((pill) =>
+      pill.classList.toggle('active', Number(pill.dataset.mpTarget) === room.raceTargetMeters)
+    );
+    btnMpStart.classList.remove('hidden');
+    const count = room.players ? Object.keys(room.players).length : 0;
+    btnMpStart.textContent = count >= 2 ? `開始對戰（${count} 人）` : '單人先開局測試';
+  } else {
+    mpGuestConfig.textContent = `本局模式：${getModeBadgeText(room.mode, room.raceTargetMeters)}`;
+  }
+
+  btnMpLeave.classList.remove('hidden');
+
+  renderRoomPlayerList(room);
+  syncHud();
+  needsIdleRedraw = true;
+}
+
+function renderRoomPlayerList(room: RoomData): void {
+  const players = getSortedPlayers(room);
+  const myUid = mp.getUid();
+  roomPlayerCount.textContent = `${players.length} / 4`;
+  roomPlayerList.innerHTML = '';
+
+  for (const p of players) {
+    const li = document.createElement('li');
+    if (p.uid === myUid) li.classList.add('is-me');
+    const crown = p.uid === room.hostId ? '👑 ' : '';
+    const meTag = p.uid === myUid ? '（你）' : '';
+    li.innerHTML = `<span>${escapeHtml(crown + p.name + meTag)}</span><span class="pl-meta">已就緒</span>`;
+    roomPlayerList.appendChild(li);
+  }
+}
+
+function showSoloPause(): void {
   screenState = 'paused';
   engine.setSoftDrop(false);
   btnPause.textContent = '▶️';
 
   const snap = engine.getSnapshot(1);
+  hideAllOverlaySections();
   overlay.classList.remove('hidden');
   overlayBadge.textContent = getModeBadgeText(snap.mode, snap.raceTargetMeters);
   overlayBadge.className = 'badge';
@@ -281,17 +496,57 @@ function showPause(): void {
   overlaySubtitle.textContent = '先喘口氣，高塔幫你扶著';
   overlayDesc.textContent = `目前高度 ${snap.heightMeters.toFixed(1)}m · 經過時間 ${formatTime(snap.elapsedSeconds)} · 已放 ${snap.placedCount} 塊。`;
 
-  modeSelector.classList.add('hidden');
-  resultPanel.classList.add('hidden');
   overlaySeedRow.classList.remove('hidden');
+  btnStart.classList.remove('hidden');
+  btnStart.textContent = '繼續蓋塔';
   btnNewSeed.classList.remove('hidden');
   btnMenu.classList.remove('hidden');
-  btnStart.textContent = '繼續蓋塔';
   inputSeed.value = engine.getSeed();
   needsIdleRedraw = true;
 }
 
-function handleRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
+function toggleMpMatchMenu(): void {
+  if (!mp.isInRoom()) return;
+  if (screenState !== 'playing' && screenState !== 'mp-spectating') return;
+
+  mpMenuOpenDuringMatch = !mpMenuOpenDuringMatch;
+  if (mpMenuOpenDuringMatch) {
+    engine.setSoftDrop(false);
+    hideAllOverlaySections();
+    overlay.classList.remove('hidden');
+    overlayBadge.textContent = `🌐 房號 ${mp.getCurrentRoom()?.code ?? '----'}`;
+    overlayBadge.className = 'badge';
+    overlayTitle.textContent = '對戰進行中';
+    overlaySubtitle.textContent = '聯機對戰不會暫停物理模擬喔';
+    overlayDesc.textContent = '按下「返回對戰」繼續蓋塔，或選擇離開目前房間。';
+    btnStart.classList.remove('hidden');
+    btnStart.textContent = '返回對戰';
+    btnMpLeave.classList.remove('hidden');
+  } else {
+    overlay.classList.add('hidden');
+  }
+}
+
+function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
+  // 聯機模式
+  if (mp.isInRoom()) {
+    mp.publishSnapshot(snap, true);
+    if (status === 'won') {
+      void mp.claimVictory();
+      sound.playVictory();
+    } else {
+      sound.playGameOver();
+      // 生存模式自己先淘汰，若尚未分出勝負則進入觀戰
+      const room = mp.getCurrentRoom();
+      if (room && !room.winnerId) {
+        screenState = 'mp-spectating';
+      }
+    }
+    syncHud();
+    return;
+  }
+
+  // 單人模式結算
   screenState = 'result';
   btnPause.textContent = '⏸️';
 
@@ -315,13 +570,15 @@ function handleRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
     sound.playGameOver();
   }
 
+  hideAllOverlaySections();
   overlay.classList.remove('hidden');
-  modeSelector.classList.add('hidden');
   resultPanel.classList.remove('hidden');
-  overlaySeedRow.classList.add('hidden');
+  resultGrid.classList.remove('hidden');
+  resultRanking.classList.add('hidden');
+  btnStart.classList.remove('hidden');
+  btnStart.textContent = '再玩一次（同種子）';
   btnNewSeed.classList.remove('hidden');
   btnMenu.classList.remove('hidden');
-
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
 
   if (status === 'won') {
@@ -356,12 +613,235 @@ function handleRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
     res3Val.textContent = `${snap.placedCount}`;
   }
 
-  btnStart.textContent = '再玩一次（同種子）';
   syncHud();
   needsIdleRedraw = true;
 }
 
-function startRound(useNewRandomSeed: boolean): void {
+function showMpResult(room: RoomData): void {
+  const wasResult = screenState === 'mp-result';
+  screenState = 'mp-result';
+  mpMenuOpenDuringMatch = false;
+  countdownOverlay.classList.add('hidden');
+  engine.setSoftDrop(false);
+
+  const myUid = mp.getUid();
+  const isWinner = room.winnerId === myUid;
+  if (!wasResult) {
+    if (isWinner) sound.playVictory();
+    else sound.playGameOver();
+  }
+
+  hideAllOverlaySections();
+  overlay.classList.remove('hidden');
+  resultPanel.classList.remove('hidden');
+  resultGrid.classList.add('hidden');
+  resultRanking.classList.remove('hidden');
+  resultNewRecord.classList.add('hidden');
+
+  overlayBadge.textContent = isWinner ? '🏆 恭喜奪冠！' : '🌐 本局結束';
+  overlayBadge.className = isWinner ? 'badge badge-win' : 'badge badge-lose';
+  overlayTitle.textContent = isWinner ? '你贏了！' : `${room.winnerName || '對手'} 獲勝！`;
+  overlaySubtitle.textContent = `${getModeBadgeText(room.mode, room.raceTargetMeters)} · 房號 ${room.code}`;
+  overlayDesc.classList.add('hidden');
+
+  // 依冠軍 → 存活 → 最高高度排序
+  const players = getSortedPlayers(room);
+  const snaps = room.snapshots || {};
+  players.sort((a, b) => {
+    if (a.uid === room.winnerId) return -1;
+    if (b.uid === room.winnerId) return 1;
+    const sa = snaps[a.uid];
+    const sb = snaps[b.uid];
+    if (room.mode === 'survival') {
+      const la = sa?.st === 2 ? -1 : sa?.l ?? RULES.survivalLives;
+      const lb = sb?.st === 2 ? -1 : sb?.l ?? RULES.survivalLives;
+      if (la !== lb) return lb - la;
+    }
+    return (sb?.bh ?? 0) - (sa?.bh ?? 0);
+  });
+
+  resultRanking.innerHTML = '';
+  players.forEach((p, idx) => {
+    const s = snaps[p.uid];
+    const li = document.createElement('li');
+    if (p.uid === room.winnerId) li.classList.add('is-winner');
+    if (p.uid === myUid) li.classList.add('is-me');
+    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+    const meta =
+      room.mode === 'survival'
+        ? `${(s?.bh ?? 0).toFixed(1)}m · ${s?.st === 2 ? '淘汰' : '❤️'.repeat(s?.l ?? RULES.survivalLives)}`
+        : `${(s?.h ?? 0).toFixed(1)}m${p.uid === room.winnerId ? ' · 完賽' : ''}`;
+    li.innerHTML = `<span>${medal} ${escapeHtml(p.name)}${p.uid === myUid ? '（你）' : ''}</span><span class="pl-meta">${meta}</span>`;
+    resultRanking.appendChild(li);
+  });
+
+  if (mp.isHost()) {
+    btnMpBackRoom.classList.remove('hidden');
+  } else {
+    overlayDesc.classList.remove('hidden');
+    overlayDesc.textContent = '等待房主決定是否回到房間再來一局…';
+  }
+  btnMpLeave.classList.remove('hidden');
+  needsIdleRedraw = true;
+}
+
+function handleRoomUpdate(room: RoomData | null): void {
+  if (!room) {
+    showMpLobby();
+    showMpError('房間已被房主關閉或連線中斷。');
+    return;
+  }
+
+  clearMpError();
+
+  if (room.status === 'waiting') {
+    activeRoundId = -1;
+    showMpRoom(room);
+    return;
+  }
+
+  // status === 'playing'
+  if (room.roundId !== activeRoundId) {
+    activeRoundId = room.roundId;
+    mpMenuOpenDuringMatch = false;
+    lastCountdownDisplay = '';
+    lastNextKind = null;
+    btnRestart.classList.add('hidden');
+    overlay.classList.add('hidden');
+
+    engine.reset(room.seed, {
+      mode: room.mode,
+      raceTargetMeters: room.raceTargetMeters,
+      maxLives: RULES.survivalLives,
+    });
+    // 開賽先推送一次初始快照
+    mp.publishSnapshot(engine.getSnapshot(1), true);
+
+    const remaining = room.startAt - mp.getServerNow();
+    if (remaining > 100) {
+      screenState = 'mp-countdown';
+      countdownOverlay.classList.remove('hidden');
+    } else {
+      screenState = 'playing';
+      countdownOverlay.classList.add('hidden');
+    }
+    syncHud();
+    needsIdleRedraw = true;
+  }
+
+  // 更新對手迷你高塔
+  syncOpponents(room);
+
+  // 若已出現贏家，切到聯機結算畫面
+  if (room.winnerId) {
+    showMpResult(room);
+  }
+}
+
+function syncOpponents(room: RoomData): void {
+  const myUid = mp.getUid();
+  const others = getSortedPlayers(room).filter((p) => p.uid !== myUid);
+
+  if (others.length === 0 || room.status !== 'playing') {
+    clearOpponents();
+    return;
+  }
+
+  opponentsPanel.classList.remove('hidden');
+  const activeIds = new Set(others.map((p) => p.uid));
+
+  // 移除已離開的對手卡片
+  for (const [uid, view] of opponentViews.entries()) {
+    if (!activeIds.has(uid)) {
+      view.card.remove();
+      opponentViews.delete(uid);
+    }
+  }
+
+  const snaps = room.snapshots || {};
+
+  for (const p of others) {
+    let view = opponentViews.get(p.uid);
+    if (!view) {
+      const card = document.createElement('div');
+      card.className = 'opp-card';
+
+      const head = document.createElement('div');
+      head.className = 'opp-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'opp-name';
+      const statEl = document.createElement('span');
+      statEl.className = 'opp-stat';
+      head.append(nameEl, statEl);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'opp-canvas-wrap';
+      const oppCanvas = document.createElement('canvas');
+      oppCanvas.width = 136;
+      oppCanvas.height = 152;
+      const pillEl = document.createElement('span');
+      pillEl.className = 'opp-status-pill hidden';
+      wrap.append(oppCanvas, pillEl);
+
+      card.append(head, wrap);
+      opponentsPanel.appendChild(card);
+
+      const oppRenderer = new TowerRenderer(oppCanvas);
+      oppRenderer.setLowFx(true);
+
+      view = {
+        card,
+        nameEl,
+        statEl,
+        pillEl,
+        canvas: oppCanvas,
+        renderer: oppRenderer,
+        lastTimestamp: -1,
+      };
+      opponentViews.set(p.uid, view);
+    }
+
+    view.nameEl.textContent = p.name;
+    const compact = snaps[p.uid];
+    if (!compact) {
+      view.statEl.textContent = '0.0m';
+      view.pillEl.classList.add('hidden');
+      continue;
+    }
+
+    view.card.classList.toggle('opp-lost', compact.st === 2);
+    view.card.classList.toggle('opp-won', room.winnerId === p.uid || compact.st === 1);
+
+    if (room.mode === 'survival') {
+      view.statEl.textContent = compact.st === 2 ? '淘汰' : '❤️'.repeat(compact.l);
+    } else {
+      view.statEl.textContent = `${compact.h.toFixed(1)}m`;
+    }
+
+    if (room.winnerId === p.uid) {
+      view.pillEl.textContent = '👑 勝出';
+      view.pillEl.classList.remove('hidden');
+    } else if (compact.st === 2) {
+      view.pillEl.textContent = '💥 淘汰';
+      view.pillEl.classList.remove('hidden');
+    } else if (room.mode === 'race' && compact.rh > 0) {
+      const left = Math.max(0, RULES.raceHoldSeconds - compact.rh).toFixed(1);
+      view.pillEl.textContent = `🏁 ${left}s`;
+      view.pillEl.classList.remove('hidden');
+    } else {
+      view.pillEl.classList.add('hidden');
+    }
+
+    // 僅在收到新快照時才重繪迷你畫布（約 9Hz），超級省效能
+    if (compact.t !== view.lastTimestamp) {
+      view.lastTimestamp = compact.t;
+      const decoded = decodeCompactSnapshot(compact, room.mode, room.raceTargetMeters);
+      view.renderer.render(decoded, 0, { showGuides: false, lowFx: true, compact: true });
+    }
+  }
+}
+
+function startSoloRound(useNewRandomSeed: boolean): void {
   const nextSeed = useNewRandomSeed
     ? createRandomSeed()
     : inputSeed.value.trim().toUpperCase() || engine.getSeed();
@@ -379,7 +859,7 @@ function startRound(useNewRandomSeed: boolean): void {
   syncHud();
 }
 
-function resumeRound(): void {
+function resumeSoloRound(): void {
   if (screenState !== 'paused') return;
   screenState = 'playing';
   overlay.classList.add('hidden');
@@ -387,20 +867,28 @@ function resumeRound(): void {
 }
 
 function handlePauseKey(): void {
-  if (screenState === 'playing') showPause();
-  else if (screenState === 'paused') resumeRound();
-  else if (screenState === 'menu') startRound(false);
-  else if (screenState === 'result') startRound(false);
+  if (mp.isInRoom()) {
+    toggleMpMatchMenu();
+    return;
+  }
+  if (screenState === 'playing') showSoloPause();
+  else if (screenState === 'paused') resumeSoloRound();
+  else if (screenState === 'menu') startSoloRound(false);
+  else if (screenState === 'result') startSoloRound(false);
 }
 
 function syncHud(): void {
   const snap = engine.getSnapshot(1);
+  const inMp = mp.isInRoom();
+  const room = mp.getCurrentRoom();
 
   hudModeBadge.textContent = getModeBadgeText(snap.mode, snap.raceTargetMeters);
-  hudSeed.textContent = snap.seed;
+  hudSeedLabel.textContent = inMp ? '房號' : '種子';
+  hudSeed.textContent = inMp && room ? room.code : snap.seed;
   hudPlaced.textContent = String(snap.placedCount);
   hudDropped.textContent = String(snap.droppedCount);
   hudTimer.textContent = formatTime(snap.elapsedSeconds);
+  cardBest.classList.toggle('hidden', inMp);
 
   if (snap.mode === 'race') {
     hudHeight.textContent = snap.heightMeters.toFixed(1);
@@ -441,7 +929,6 @@ function syncHud(): void {
   }
 }
 
-// 綁定模式選擇器事件（即時同步背景終點線與 HUD 預覽）
 function previewSelectedMode(): void {
   engine.reset(engine.getSeed(), {
     mode: selectedMode,
@@ -454,6 +941,20 @@ function previewSelectedMode(): void {
   needsIdleRedraw = true;
 }
 
+function getSortedPlayers(room: RoomData): RoomPlayer[] {
+  const list = room.players ? Object.values(room.players) : [];
+  return list.sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// 綁定單人模式選擇器
 modeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const mode = tab.dataset.mode as GameMode | undefined;
@@ -472,18 +973,102 @@ racePills.forEach((pill) => {
   });
 });
 
+// 綁定房主聯機模式設定
+mpModeTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const mode = tab.dataset.mpMode as MultiplayerMode | undefined;
+    const room = mp.getCurrentRoom();
+    if (!mode || !room || room.mode === mode) return;
+    void mp.updateRoomConfig(mode, room.raceTargetMeters);
+  });
+});
+
+mpRacePills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const target = Number(pill.dataset.mpTarget);
+    const room = mp.getCurrentRoom();
+    if (!Number.isFinite(target) || !room || room.raceTargetMeters === target) return;
+    void mp.updateRoomConfig(room.mode, target);
+  });
+});
+
 // 綁定主按鈕事件
 btnStart.addEventListener('click', () => {
-  if (screenState === 'paused') resumeRound();
-  else startRound(false);
+  if (mp.isInRoom() && mpMenuOpenDuringMatch) {
+    toggleMpMatchMenu();
+  } else if (screenState === 'paused') {
+    resumeSoloRound();
+  } else {
+    startSoloRound(false);
+  }
 });
-btnNewSeed.addEventListener('click', () => startRound(true));
+btnNewSeed.addEventListener('click', () => startSoloRound(true));
 btnMenu.addEventListener('click', () => showMenu());
-btnPause.addEventListener('click', () => {
-  if (screenState === 'playing') showPause();
-  else if (screenState === 'paused') resumeRound();
+btnMultiplayer.addEventListener('click', () => showMpLobby());
+btnMpBackMenu.addEventListener('click', () => showMenu());
+
+btnMpCreate.addEventListener('click', async () => {
+  clearMpError();
+  const nick = inputNickname.value.trim();
+  if (nick) saveNickname(nick);
+  const mpMode: MultiplayerMode = selectedMode === 'survival' ? 'survival' : 'race';
+  btnMpCreate.disabled = true;
+  btnMpCreate.textContent = '建立中…';
+  await mp.createRoom(nick, mpMode, selectedRaceTarget);
+  btnMpCreate.disabled = false;
+  btnMpCreate.textContent = '建立新房間';
 });
-btnRestart.addEventListener('click', () => startRound(false));
+
+btnMpJoin.addEventListener('click', async () => {
+  clearMpError();
+  const nick = inputNickname.value.trim();
+  if (nick) saveNickname(nick);
+  btnMpJoin.disabled = true;
+  btnMpJoin.textContent = '加入中…';
+  await mp.joinRoom(inputRoomCode.value, nick);
+  btnMpJoin.disabled = false;
+  btnMpJoin.textContent = '加入';
+});
+
+btnMpStart.addEventListener('click', () => {
+  clearMpError();
+  void mp.startMatch();
+});
+
+btnMpBackRoom.addEventListener('click', () => {
+  clearMpError();
+  void mp.backToLobby();
+});
+
+btnMpLeave.addEventListener('click', async () => {
+  await mp.leaveRoom();
+  showMenu();
+});
+
+roomCodeCopy.addEventListener('click', async () => {
+  const code = mp.getCurrentRoom()?.code;
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    roomCopyHint.textContent = '✅ 已複製房號！';
+    setTimeout(() => {
+      roomCopyHint.textContent = '分享給朋友即可加入';
+    }, 1800);
+  } catch {
+    roomCopyHint.textContent = `請手動複製：${code}`;
+  }
+});
+
+btnPause.addEventListener('click', () => {
+  if (mp.isInRoom()) toggleMpMatchMenu();
+  else if (screenState === 'playing') showSoloPause();
+  else if (screenState === 'paused') resumeSoloRound();
+});
+
+btnRestart.addEventListener('click', () => {
+  if (mp.isInRoom()) return;
+  startSoloRound(false);
+});
 
 btnSound.addEventListener('click', () => {
   const enabled = sound.toggle();
@@ -503,6 +1088,15 @@ btnLowFx.addEventListener('click', () => {
 window.addEventListener('resize', () => {
   renderer.resize();
   needsIdleRedraw = true;
+  for (const view of opponentViews.values()) {
+    view.renderer.resize();
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (mp.isInRoom()) {
+    void mp.leaveRoom();
+  }
 });
 
 // 套用初始設定並顯示主選單
@@ -518,26 +1112,52 @@ function loop(now: number): void {
   const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
 
+  // 聯機 3-2-1 同步倒數
+  if (screenState === 'mp-countdown') {
+    const room = mp.getCurrentRoom();
+    if (!room) {
+      countdownOverlay.classList.add('hidden');
+    } else {
+      const remaining = room.startAt - mp.getServerNow();
+      if (remaining <= 0) {
+        screenState = 'playing';
+        countdownOverlay.classList.add('hidden');
+        sound.playNewBest();
+      } else {
+        const label = remaining <= 600 ? 'GO!' : String(Math.ceil(remaining / 1000));
+        if (label !== lastCountdownDisplay) {
+          lastCountdownDisplay = label;
+          countdownText.textContent = label;
+          sound.playHoldTick();
+        }
+      }
+    }
+  }
+
   input.update(frameDt);
 
-  if (screenState === 'playing') {
+  if (screenState === 'playing' || screenState === 'mp-spectating') {
     accumulator += frameDt;
     while (accumulator >= FIXED_DT) {
       engine.step(FIXED_DT);
       accumulator -= FIXED_DT;
-      if (screenState !== 'playing') break;
+      if (screenState !== 'playing' && screenState !== 'mp-spectating') break;
     }
     syncHud();
-    const alpha = screenState === 'playing' ? accumulator / FIXED_DT : 1;
+    if (mp.isInRoom()) {
+      mp.publishSnapshot(engine.getSnapshot(1));
+    }
+    const alpha =
+      screenState === 'playing' || screenState === 'mp-spectating' ? accumulator / FIXED_DT : 1;
     renderer.render(engine.getSnapshot(alpha), frameDt, { showGuides, lowFx });
   } else {
-    // 待機／暫停／結算：省效能模式僅在必要時重繪；一般模式降至 ~12fps
     const shouldDraw = needsIdleRedraw || (!lowFx && now - lastIdleRender >= 85);
     if (shouldDraw) {
-      renderer.render(engine.getSnapshot(1), lowFx ? 0 : Math.min(0.1, (now - lastIdleRender) / 1000), {
-        showGuides,
-        lowFx,
-      });
+      renderer.render(
+        engine.getSnapshot(1),
+        lowFx ? 0 : Math.min(0.1, (now - lastIdleRender) / 1000),
+        { showGuides, lowFx }
+      );
       lastIdleRender = now;
       needsIdleRedraw = false;
     }

@@ -1,0 +1,28 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomCode": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.child('hostId').val() == auth.uid)",
+        "players": {
+          "$uid": {
+            ".read": "auth != null",
+            ".write": "auth != null && (auth.uid == $uid || root.child('rooms').child($roomCode).child('hostId').val() == auth.uid)"
+          }
+        },
+        "snapshots": {
+          "$uid": {
+            ".read": "auth != null",
+            ".write": "auth != null && auth.uid == $uid"
+          }
+        },
+        "winnerId": {
+          ".write": "auth != null && !data.exists() && root.child('rooms').child($roomCode).child('status').val() == 'playing'"
+        },
+        "winnerName": {
+          ".write": "auth != null && !data.exists() && root.child('rooms').child($roomCode).child('status').val() == 'playing'"
+        }
+      }
+    }
+  }
+}

@@ -39,6 +39,8 @@ interface Star {
 export interface RenderOptions {
   showGuides: boolean;
   lowFx: boolean;
+  /** 迷你對手畫布模式（固定 dpr=1、略過雲朵與標尺文字以節省效能） */
+  compact?: boolean;
 }
 
 /**
@@ -96,8 +98,8 @@ export class TowerRenderer {
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     this.dpr = this.lowFx ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-    this.width = Math.max(320, rect.width || window.innerWidth);
-    this.height = Math.max(400, rect.height || window.innerHeight);
+    this.width = Math.max(80, rect.width || this.canvas.width || window.innerWidth);
+    this.height = Math.max(100, rect.height || this.canvas.height || window.innerHeight);
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -150,26 +152,32 @@ export class TowerRenderer {
     const ctx = this.ctx;
     ctx.save();
 
-    // 1. 動態漸層天空（隨塔高從蔚藍 → 黃昏 → 星空）
-    this.drawSky(ctx, snapshot.heightMeters, options.lowFx);
+    const isCompact = Boolean(options.compact);
+    const effectiveLowFx = options.lowFx || isCompact;
 
-    // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或矮螢幕都有舒適的 15.5 格垂直視野
-    const desiredWorldWidth = BLOCK_SIZE * 14.0;
-    const desiredWorldHeight = BLOCK_SIZE * 16.0;
+    // 1. 動態漸層天空（隨塔高從蔚藍 → 黃昏 → 星空）
+    this.drawSky(ctx, snapshot.heightMeters, effectiveLowFx, isCompact);
+
+    // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或迷你畫布都有舒適的垂直視野
+    const desiredWorldWidth = BLOCK_SIZE * (isCompact ? 11.5 : 14.0);
+    const desiredWorldHeight = BLOCK_SIZE * (isCompact ? 15.5 : 16.0);
+    const minScale = isCompact ? 0.16 : 0.56;
     const scale = Math.min(
       1.18,
-      Math.max(0.56, Math.min(this.width / desiredWorldWidth, this.height / desiredWorldHeight))
+      Math.max(minScale, Math.min(this.width / desiredWorldWidth, this.height / desiredWorldHeight))
     );
 
     // 鏡頭震動
-    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
-    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+    const shakeX = !isCompact && this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+    const shakeY = !isCompact && this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
 
-    // 鏡頭錨點放在畫面下方 70%（讓塔頂穩穩停在下三分之一，上方整片皆為寬敞下落操控區）
-    const anchorY = this.height * 0.72;
+    // 鏡頭錨點放在畫面下方 72%（讓塔頂穩穩停在下三分之一，上方整片皆為寬敞下落操控區）
+    const anchorY = this.height * (isCompact ? 0.76 : 0.72);
 
-    // 2. 遠景雲朵（帶視差捲動）
-    this.drawClouds(ctx, snapshot.cameraTargetY, scale, anchorY);
+    // 2. 遠景雲朵（帶視差捲動，迷你畫布略過以節省效能）
+    if (!isCompact) {
+      this.drawClouds(ctx, snapshot.cameraTargetY, scale, anchorY);
+    }
 
     // 進入世界座標系（x = 0 在畫面水平正中央）
     ctx.save();
@@ -178,28 +186,32 @@ export class TowerRenderer {
     ctx.translate(0, -snapshot.cameraTargetY);
 
     // 3. 高度標尺背景線（每 5 公尺一條）
-    this.drawAltitudeRuler(ctx, snapshot.cameraTargetY);
+    if (!isCompact) {
+      this.drawAltitudeRuler(ctx, snapshot.cameraTargetY);
+    }
 
     // 4. 低處柔和海面
     this.drawOcean(ctx);
 
     // 5. 城堡石造底座
-    this.drawPlatform(ctx, options.showGuides, snapshot.towerCenterOfMassX);
+    this.drawPlatform(ctx, options.showGuides && !isCompact, snapshot.towerCenterOfMassX);
 
     // 6. 最高紀錄、目前有效高度線與競速模式終點線
-    this.drawHeightLines(ctx, snapshot);
+    if (!isCompact) {
+      this.drawHeightLines(ctx, snapshot);
+    }
     if (snapshot.mode === 'race') {
       this.drawRaceFinishLine(ctx, snapshot);
     }
 
     // 7. 空中方塊的落點輔助線
-    if (options.showGuides && snapshot.active) {
+    if (options.showGuides && !isCompact && snapshot.active) {
       this.drawActiveGuides(ctx, snapshot.active);
     }
 
     // 8. 已堆疊的物理方塊
     for (const piece of snapshot.stacked) {
-      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable, false, options.lowFx);
+      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable, false, effectiveLowFx);
     }
 
     // 9. 正在空中操控的方塊
@@ -213,7 +225,7 @@ export class TowerRenderer {
         0.96,
         false,
         true,
-        options.lowFx
+        effectiveLowFx
       );
     }
 
@@ -272,7 +284,12 @@ export class TowerRenderer {
     }
   }
 
-  private drawSky(ctx: CanvasRenderingContext2D, heightMeters: number, lowFx: boolean): void {
+  private drawSky(
+    ctx: CanvasRenderingContext2D,
+    heightMeters: number,
+    lowFx: boolean,
+    isCompact = false
+  ): void {
     // 0m = 清爽白晝, 18m = 金橘黃昏, 38m+ = 深紫星空
     const tSunset = clamp01(heightMeters / 18);
     const tNight = clamp01((heightMeters - 18) / 22);
@@ -300,9 +317,9 @@ export class TowerRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // 太陽／月亮光暈（省效能模式改為簡潔實心圓）
+    // 太陽／月亮光暈（省效能模式改為簡潔實心圓，迷你畫布略過）
     const sunAlpha = clamp01(1 - tNight * 0.9);
-    if (sunAlpha > 0.02) {
+    if (!isCompact && sunAlpha > 0.02) {
       const sunX = this.width * 0.18;
       const sunY = this.height * (0.22 + tSunset * 0.25);
       if (lowFx) {
