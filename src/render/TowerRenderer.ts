@@ -207,9 +207,13 @@ export class TowerRenderer {
     ctx.scale(scale, scale);
     ctx.translate(0, -snapshot.cameraTargetY);
 
-    // 3. 高度標尺背景線（每 5 公尺一條）
+    // 3. 高度標尺背景線（每 5 公尺一條；競速模式跳過與終點線重疊的高度）
     if (!isCompact) {
-      this.drawAltitudeRuler(ctx, snapshot.cameraTargetY);
+      this.drawAltitudeRuler(
+        ctx,
+        snapshot.cameraTargetY,
+        snapshot.mode === 'race' ? snapshot.raceTargetMeters : undefined
+      );
     }
 
     // 4. 低處柔和海面
@@ -418,7 +422,11 @@ export class TowerRenderer {
     }
   }
 
-  private drawAltitudeRuler(ctx: CanvasRenderingContext2D, cameraTargetY: number): void {
+  private drawAltitudeRuler(
+    ctx: CanvasRenderingContext2D,
+    cameraTargetY: number,
+    skipMeter?: number
+  ): void {
     const minMeter = Math.max(5, Math.floor((-cameraTargetY - 520) / PIXELS_PER_METER / 5) * 5);
     const maxMeter = Math.ceil((-cameraTargetY + 620) / PIXELS_PER_METER / 5) * 5;
 
@@ -428,7 +436,7 @@ export class TowerRenderer {
     ctx.textBaseline = 'middle';
 
     for (let m = minMeter; m <= maxMeter; m += 5) {
-      if (m <= 0) continue;
+      if (m <= 0 || m === skipMeter) continue;
       const y = -m * PIXELS_PER_METER;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
       ctx.lineWidth = 1.5;
