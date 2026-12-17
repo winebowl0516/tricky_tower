@@ -102,10 +102,27 @@
       <!-- 聯機等待其他玩家結算橫幅 -->
       <div id="spectate-banner" class="spectate-banner hidden"></div>
 
-      <!-- 單人／暫停／結算／聯機大廳覆蓋層 -->
+      <!-- 練習／暫停／結算／聯機／排行榜覆蓋層 -->
       <div id="overlay" class="overlay">
         <div class="overlay-card">
-          <div id="overlay-badge" class="badge">單人／聯機 · Phase 2</div>
+          <!-- 帳號狀態列（Google 登入／訪客） -->
+          <div id="auth-bar" class="auth-bar">
+            <div id="auth-guest" class="auth-row">
+              <span class="auth-hint">訪客模式（登入可上全球榜）</span>
+              <button id="btn-google-login" class="btn-google" type="button">
+                <span class="g-dot" aria-hidden="true">G</span> Google 登入
+              </button>
+            </div>
+            <div id="auth-user" class="auth-row hidden">
+              <div class="auth-profile">
+                <img id="auth-avatar" class="auth-avatar" alt="玩家頭像" referrerpolicy="no-referrer" />
+                <span id="auth-name" class="auth-name">玩家</span>
+              </div>
+              <button id="btn-google-logout" class="btn-logout" type="button">登出</button>
+            </div>
+          </div>
+
+          <div id="overlay-badge" class="badge">開始練習 · 多人聯機</div>
           <h1 id="overlay-title" class="title">TRICKY TOWER</h1>
           <p id="overlay-subtitle" class="subtitle">物理疊高塔 · 奇巧高塔</p>
 
@@ -178,7 +195,21 @@
             </div>
           </div>
 
-          <!-- 4. 結算數據（單人與聯機共用） -->
+          <!-- 4. 全球排行榜面板 -->
+          <div id="leaderboard-panel" class="mp-panel hidden">
+            <div class="lb-tabs" role="tablist" aria-label="排行榜分類">
+              <button class="lb-tab active" data-board="race_15" type="button">🏁 15m</button>
+              <button class="lb-tab" data-board="race_25" type="button">🏁 25m</button>
+              <button class="lb-tab" data-board="race_40" type="button">🏁 40m</button>
+              <button class="lb-tab" data-board="survival" type="button">❤️ 生存</button>
+              <button class="lb-tab" data-board="puzzle" type="button">🧩 益智</button>
+              <button class="lb-tab" data-board="endless" type="button">♾️ 無盡</button>
+            </div>
+            <div id="lb-status" class="lb-status hidden">載入排行榜中…</div>
+            <ul id="lb-list" class="player-list lb-list"></ul>
+          </div>
+
+          <!-- 5. 結算數據（練習與聯機共用） -->
           <div id="result-panel" class="result-panel hidden">
             <div id="result-new-record" class="new-record-pill hidden">✨ NEW RECORD!</div>
             <div id="result-grid" class="result-grid">
@@ -196,6 +227,7 @@
               </div>
             </div>
             <ul id="result-ranking" class="player-list hidden"></ul>
+            <div id="result-lb-note" class="lb-note hidden"></div>
           </div>
 
           <!-- 聯機錯誤訊息 -->
@@ -206,14 +238,15 @@
           </p>
 
           <div class="overlay-actions">
-            <button id="btn-start" class="btn btn-primary" type="button">開始蓋塔</button>
+            <button id="btn-start" class="btn btn-primary" type="button">開始練習</button>
             <button id="btn-mp-start" class="btn btn-mp hidden" type="button">開始對戰</button>
             <button id="btn-mp-back-room" class="btn btn-primary hidden" type="button">回到房間再來一局</button>
             <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
-            <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換遊戲模式</button>
-            <button id="btn-multiplayer" class="btn btn-mp" type="button">🌐 多人聯機對戰（Firebase）</button>
+            <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換練習模式</button>
+            <button id="btn-multiplayer" class="btn btn-mp" type="button">🌐 多人聯機對戰</button>
+            <button id="btn-leaderboard" class="btn btn-gold" type="button">🏆 全球排行榜</button>
             <button id="btn-mp-leave" class="btn btn-danger hidden" type="button">離開房間</button>
-            <button id="btn-mp-back-menu" class="btn btn-secondary hidden" type="button">返回單人選單</button>
+            <button id="btn-mp-back-menu" class="btn btn-secondary hidden" type="button">返回練習選單</button>
           </div>
 
           <div id="overlay-seed-row" class="overlay-seed-row">

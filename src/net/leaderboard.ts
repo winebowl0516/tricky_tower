@@ -1,0 +1,123 @@
+import { get, limitToFirst, limitToLast, orderByChild, query, ref, set } from 'firebase/database';
+import type { GameMode } from '../core/types';
+import { auth, db, isGoogleUser } from './firebase';
+
+export type BoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle' | 'endless';
+
+export interface LeaderboardEntry {
+  uid: string;
+  name: string;
+  photo: string;
+  value: number;
+  updatedAt: number;
+}
+
+export interface BoardMeta {
+  id: BoardId;
+  label: string;
+  /** 競速模式秒數越少越好；其餘模式越高越好 */
+  lowerIsBetter: boolean;
+}
+
+export const BOARDS: readonly BoardMeta[] = [
+  { id: 'race_15', label: '🏁 15m', lowerIsBetter: true },
+  { id: 'race_25', label: '🏁 25m', lowerIsBetter: true },
+  { id: 'race_40', label: '🏁 40m', lowerIsBetter: true },
+  { id: 'survival', label: '❤️ 生存', lowerIsBetter: false },
+  { id: 'puzzle', label: '🧩 益智', lowerIsBetter: false },
+  { id: 'endless', label: '♾️ 無盡', lowerIsBetter: false },
+];
+
+export function getBoardId(mode: GameMode, raceTargetMeters: number): BoardId {
+  if (mode === 'race') {
+    if (raceTargetMeters === 25) return 'race_25';
+    if (raceTargetMeters === 40) return 'race_40';
+    return 'race_15';
+  }
+  if (mode === 'survival') return 'survival';
+  if (mode === 'puzzle') return 'puzzle';
+  return 'endless';
+}
+
+export function getBoardMeta(boardId: BoardId): BoardMeta {
+  return BOARDS.find((b) => b.id === boardId) ?? BOARDS[0];
+}
+
+export type SubmitScoreResult =
+  | { status: 'uploaded' }
+  | { status: 'not_better' }
+  | { status: 'guest' }
+  | { status: 'error' };
+
+/**
+ * 將成績上傳至全球排行榜（僅限 Google 登入使用者，且只有在刷新個人雲端紀錄時才寫入）。
+ */
+export async function submitScore(boardId: BoardId, rawValue: number): Promise<SubmitScoreResult> {
+  const user = auth.currentUser;
+  if (!isGoogleUser(user)) {
+    return { status: 'guest' };
+  }
+  if (!Number.isFinite(rawValue) || rawValue <= 0) {
+    return { status: 'not_better' };
+  }
+
+  const meta = getBoardMeta(boardId);
+  const value = boardId === 'puzzle' ? Math.round(rawValue) : Math.round(rawValue * 100) / 100;
+  const entryRef = ref(db, `leaderboards/${boardId}/${user.uid}`);
+
+  try {
+    const snap = await get(entryRef);
+    if (snap.exists()) {
+      const prev = snap.val() as Partial<LeaderboardEntry>;
+      if (typeof prev.value === 'number' && Number.isFinite(prev.value)) {
+        const isBetter = meta.lowerIsBetter ? value < prev.value : value > prev.value;
+        if (!isBetter) {
+          return { status: 'not_better' };
+        }
+      }
+    }
+
+    const name = (user.displayName || user.email?.split('@')[0] || '高塔玩家').trim().slice(0, 32);
+    const photo = typeof user.photoURL === 'string' ? user.photoURL : '';
+
+    await set(entryRef, {
+      name,
+      photo,
+      value,
+      updatedAt: Date.now(),
+    });
+    return { status: 'uploaded' };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+/** 讀取指定排行榜前 N 名（已依規則排序完成） */
+export async function fetchLeaderboard(boardId: BoardId, limit = 20): Promise<LeaderboardEntry[]> {
+  const meta = getBoardMeta(boardId);
+  const boardRef = ref(db, `leaderboards/${boardId}`);
+  const q = query(
+    boardRef,
+    orderByChild('value'),
+    meta.lowerIsBetter ? limitToFirst(limit) : limitToLast(limit)
+  );
+
+  const snap = await get(q);
+  if (!snap.exists()) return [];
+
+  const entries: LeaderboardEntry[] = [];
+  snap.forEach((child) => {
+    const val = child.val() as Partial<LeaderboardEntry> | null;
+    if (!val || typeof val.value !== 'number' || typeof val.name !== 'string') return;
+    entries.push({
+      uid: child.key || '',
+      name: val.name,
+      photo: typeof val.photo === 'string' ? val.photo : '',
+      value: val.value,
+      updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
+    });
+  });
+
+  entries.sort((a, b) => (meta.lowerIsBetter ? a.value - b.value : b.value - a.value));
+  return entries;
+}

@@ -5,6 +5,19 @@ import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
 import type { GameMode, PieceKind, TowerSnapshot } from './core/types';
 import { InputManager } from './input/InputManager';
+import {
+  isGoogleUser,
+  onAuthChange,
+  signInWithGoogle,
+  signOutUser,
+} from './net/firebase';
+import {
+  fetchLeaderboard,
+  getBoardId,
+  submitScore,
+  type BoardId,
+  type LeaderboardEntry,
+} from './net/leaderboard';
 import { MultiplayerManager } from './net/MultiplayerManager';
 import {
   decodeCompactSnapshot,
@@ -23,6 +36,7 @@ type ScreenState =
   | 'playing'
   | 'paused'
   | 'result'
+  | 'leaderboard'
   | 'mp-lobby'
   | 'mp-room'
   | 'mp-countdown'
@@ -106,11 +120,26 @@ const mpRaceTargets = getRequiredEl<HTMLElement>('mp-race-targets');
 const roomPlayerCount = getRequiredEl<HTMLElement>('room-player-count');
 const roomPlayerList = getRequiredEl<HTMLUListElement>('room-player-list');
 
+// 帳號狀態列元素
+const authGuest = getRequiredEl<HTMLElement>('auth-guest');
+const authUser = getRequiredEl<HTMLElement>('auth-user');
+const authAvatar = getRequiredEl<HTMLImageElement>('auth-avatar');
+const authName = getRequiredEl<HTMLElement>('auth-name');
+const btnGoogleLogin = getRequiredEl<HTMLButtonElement>('btn-google-login');
+const btnGoogleLogout = getRequiredEl<HTMLButtonElement>('btn-google-logout');
+
+// 排行榜元素
+const leaderboardPanel = getRequiredEl<HTMLElement>('leaderboard-panel');
+const lbStatus = getRequiredEl<HTMLElement>('lb-status');
+const lbList = getRequiredEl<HTMLUListElement>('lb-list');
+const lbTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-tab'));
+
 // 結算元素
 const resultPanel = getRequiredEl<HTMLElement>('result-panel');
 const resultNewRecord = getRequiredEl<HTMLElement>('result-new-record');
 const resultGrid = getRequiredEl<HTMLElement>('result-grid');
 const resultRanking = getRequiredEl<HTMLUListElement>('result-ranking');
+const resultLbNote = getRequiredEl<HTMLElement>('result-lb-note');
 const res1Label = getRequiredEl<HTMLElement>('res-1-label');
 const res1Val = getRequiredEl<HTMLElement>('res-1-val');
 const res2Label = getRequiredEl<HTMLElement>('res-2-label');
@@ -127,6 +156,7 @@ const btnMpBackRoom = getRequiredEl<HTMLButtonElement>('btn-mp-back-room');
 const btnNewSeed = getRequiredEl<HTMLButtonElement>('btn-new-seed');
 const btnMenu = getRequiredEl<HTMLButtonElement>('btn-menu');
 const btnMultiplayer = getRequiredEl<HTMLButtonElement>('btn-multiplayer');
+const btnLeaderboard = getRequiredEl<HTMLButtonElement>('btn-leaderboard');
 const btnMpCreate = getRequiredEl<HTMLButtonElement>('btn-mp-create');
 const btnMpJoin = getRequiredEl<HTMLButtonElement>('btn-mp-join');
 const btnMpLeave = getRequiredEl<HTMLButtonElement>('btn-mp-leave');
@@ -157,10 +187,13 @@ let needsIdleRedraw = true;
 let brokeRecordThisRound = false;
 let records = loadRecords();
 
-// 聯機狀態追蹤
+// 聯機與排行榜狀態追蹤
 let activeRoundId = -1;
 let lastCountdownDisplay = '';
 let mpMenuOpenDuringMatch = false;
+let currentBoard: BoardId = 'race_15';
+let currentAuthUid: string | null = null;
+let lastEndlessUploadAt = 0;
 
 const mp = new MultiplayerManager({
   onRoomUpdate: (room) => handleRoomUpdate(room),
@@ -187,6 +220,11 @@ const engine = new TowerEngine(
           records.endlessBestMeters = heightMeters;
           brokeRecordThisRound = true;
           saveRecords(records);
+          const now = Date.now();
+          if (now - lastEndlessUploadAt > 2500) {
+            lastEndlessUploadAt = now;
+            void submitScore('endless', heightMeters);
+          }
         } else if (cfg.mode === 'survival' && heightMeters > records.survivalBestMeters) {
           records.survivalBestMeters = heightMeters;
           brokeRecordThisRound = true;
@@ -327,7 +365,9 @@ function hideAllOverlaySections(): void {
   modeSelector.classList.add('hidden');
   mpLobbyPanel.classList.add('hidden');
   mpRoomPanel.classList.add('hidden');
+  leaderboardPanel.classList.add('hidden');
   resultPanel.classList.add('hidden');
+  resultLbNote.classList.add('hidden');
   overlaySeedRow.classList.add('hidden');
   overlayDesc.classList.remove('hidden');
 
@@ -337,6 +377,7 @@ function hideAllOverlaySections(): void {
   btnNewSeed.classList.add('hidden');
   btnMenu.classList.add('hidden');
   btnMultiplayer.classList.add('hidden');
+  btnLeaderboard.classList.add('hidden');
   btnMpLeave.classList.add('hidden');
   btnMpBackMenu.classList.add('hidden');
 }
@@ -406,7 +447,7 @@ function showMenu(): void {
 
   hideAllOverlaySections();
   overlay.classList.remove('hidden');
-  overlayBadge.textContent = '單人／聯機 · Phase 2';
+  overlayBadge.textContent = '開始練習 · 多人聯機';
   overlayBadge.className = 'badge';
   overlayTitle.textContent = 'TRICKY TOWER';
   overlaySubtitle.textContent = '物理疊高塔 · 奇巧高塔';
@@ -414,14 +455,83 @@ function showMenu(): void {
   modeSelector.classList.remove('hidden');
   overlaySeedRow.classList.remove('hidden');
   btnStart.classList.remove('hidden');
-  btnStart.textContent = '開始蓋塔';
+  btnStart.textContent = '開始練習';
   btnMultiplayer.classList.remove('hidden');
+  btnLeaderboard.classList.remove('hidden');
   btnRestart.classList.remove('hidden');
   inputSeed.value = engine.getSeed();
 
   updateModeSelectorUi();
   syncHud();
   needsIdleRedraw = true;
+}
+
+function showLeaderboard(initialBoard?: BoardId): void {
+  screenState = 'leaderboard';
+  clearMpError();
+  hideAllOverlaySections();
+
+  overlay.classList.remove('hidden');
+  overlayBadge.textContent = '🏆 全球排行榜 · Top 20';
+  overlayBadge.className = 'badge';
+  overlayTitle.textContent = '排行榜';
+  overlaySubtitle.textContent = '使用 Google 登入即可將個人最佳成績上榜';
+  overlayDesc.classList.add('hidden');
+
+  leaderboardPanel.classList.remove('hidden');
+  btnMpBackMenu.classList.remove('hidden');
+
+  currentBoard = initialBoard ?? getBoardId(selectedMode, selectedRaceTarget);
+  void loadLeaderboardBoard(currentBoard);
+  needsIdleRedraw = true;
+}
+
+async function loadLeaderboardBoard(boardId: BoardId): Promise<void> {
+  currentBoard = boardId;
+  lbTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.board === boardId));
+  lbList.innerHTML = '';
+  lbStatus.textContent = '載入排行榜中…';
+  lbStatus.classList.remove('hidden');
+
+  try {
+    const entries = await fetchLeaderboard(boardId, 20);
+    if (currentBoard !== boardId) return;
+
+    if (entries.length === 0) {
+      lbStatus.textContent = '目前還沒有紀錄，快來當第一位冠軍吧！';
+      return;
+    }
+
+    lbStatus.classList.add('hidden');
+    renderLeaderboardEntries(entries, boardId);
+  } catch {
+    if (currentBoard !== boardId) return;
+    lbStatus.textContent = '讀取排行榜失敗，請稍後再試。';
+  }
+}
+
+function formatBoardValue(boardId: BoardId, value: number): string {
+  if (boardId.startsWith('race_')) return formatTime(value);
+  if (boardId === 'puzzle') return `${Math.round(value)} 塊`;
+  return `${value.toFixed(1)}m`;
+}
+
+function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BoardId): void {
+  lbList.innerHTML = '';
+  entries.forEach((entry, idx) => {
+    const li = document.createElement('li');
+    if (idx === 0) li.classList.add('is-winner');
+    if (currentAuthUid && entry.uid === currentAuthUid) li.classList.add('is-me');
+
+    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+    const isMe = currentAuthUid && entry.uid === currentAuthUid ? '（你）' : '';
+    const avatarHtml = entry.photo
+      ? `<img class="lb-avatar" src="${escapeHtml(entry.photo)}" alt="" referrerpolicy="no-referrer" />`
+      : '<span class="lb-avatar" aria-hidden="true"></span>';
+
+    li.innerHTML = `<span class="lb-player"><span>${medal}</span>${avatarHtml}<span class="lb-name">${escapeHtml(entry.name + isMe)}</span></span><span class="pl-meta">${formatBoardValue(boardId, entry.value)}</span>`;
+    lbList.appendChild(li);
+  });
 }
 
 function showMpLobby(): void {
@@ -479,7 +589,7 @@ function showMpRoom(room: RoomData): void {
     );
     btnMpStart.classList.remove('hidden');
     const count = room.players ? Object.keys(room.players).length : 0;
-    btnMpStart.textContent = count >= 2 ? `開始對戰（${count} 人）` : '單人先開局測試';
+    btnMpStart.textContent = count >= 2 ? `開始對戰（${count} 人）` : '1 人先開局練習';
   } else {
     mpGuestConfig.textContent = `本局模式：${getModeBadgeText(room.mode, room.raceTargetMeters)}`;
   }
@@ -523,7 +633,7 @@ function showSoloPause(): void {
 
   overlaySeedRow.classList.remove('hidden');
   btnStart.classList.remove('hidden');
-  btnStart.textContent = '繼續蓋塔';
+  btnStart.textContent = '繼續練習';
   btnNewSeed.classList.remove('hidden');
   btnMenu.classList.remove('hidden');
   inputSeed.value = engine.getSeed();
@@ -552,10 +662,31 @@ function toggleMpMatchMenu(): void {
   }
 }
 
+function getSubmittableScore(
+  status: 'won' | 'lost',
+  snap: TowerSnapshot
+): { boardId: BoardId; value: number } | null {
+  if (snap.mode === 'race' && status === 'won') {
+    return { boardId: getBoardId('race', snap.raceTargetMeters), value: snap.elapsedSeconds };
+  }
+  if (snap.mode === 'survival' && snap.bestHeightMeters > 0) {
+    return { boardId: 'survival', value: snap.bestHeightMeters };
+  }
+  if (snap.mode === 'puzzle' && snap.puzzleScore > 0) {
+    return { boardId: 'puzzle', value: snap.puzzleScore };
+  }
+  return null;
+}
+
 function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
+  const scorePayload = getSubmittableScore(status, snap);
+
   // 聯機模式
   if (mp.isInRoom()) {
     mp.publishSnapshot(snap, true);
+    if (scorePayload) {
+      void submitScore(scorePayload.boardId, scorePayload.value);
+    }
     if (status === 'won') {
       void mp.claimVictory();
       sound.playVictory();
@@ -615,10 +746,23 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   resultGrid.classList.remove('hidden');
   resultRanking.classList.add('hidden');
   btnStart.classList.remove('hidden');
-  btnStart.textContent = '再玩一次（同種子）';
+  btnStart.textContent = '再練一次（同種子）';
   btnNewSeed.classList.remove('hidden');
   btnMenu.classList.remove('hidden');
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
+
+  if (scorePayload) {
+    void submitScore(scorePayload.boardId, scorePayload.value).then((res) => {
+      if (screenState !== 'result') return;
+      if (res.status === 'uploaded') {
+        resultLbNote.textContent = '🌐 已同步更新全球排行榜！';
+        resultLbNote.classList.remove('hidden');
+      } else if (res.status === 'guest') {
+        resultLbNote.textContent = '登入 Google 即可將成績登上全球排行榜';
+        resultLbNote.classList.remove('hidden');
+      }
+    });
+  }
 
   if (status === 'won') {
     overlayBadge.textContent = `🏁 競速 ${snap.raceTargetMeters}m · 勝利`;
@@ -1089,7 +1233,68 @@ btnStart.addEventListener('click', () => {
 btnNewSeed.addEventListener('click', () => startSoloRound(true));
 btnMenu.addEventListener('click', () => showMenu());
 btnMultiplayer.addEventListener('click', () => showMpLobby());
+btnLeaderboard.addEventListener('click', () => showLeaderboard());
 btnMpBackMenu.addEventListener('click', () => showMenu());
+
+lbTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const boardId = tab.dataset.board as BoardId | undefined;
+    if (!boardId || boardId === currentBoard) return;
+    void loadLeaderboardBoard(boardId);
+  });
+});
+
+btnGoogleLogin.addEventListener('click', async () => {
+  clearMpError();
+  btnGoogleLogin.disabled = true;
+  try {
+    await signInWithGoogle();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '無法完成登入';
+    if (!msg.includes('popup-closed-by-user')) {
+      showMpError(`Google 登入失敗：${msg}`);
+    }
+  } finally {
+    btnGoogleLogin.disabled = false;
+  }
+});
+
+btnGoogleLogout.addEventListener('click', async () => {
+  clearMpError();
+  if (mp.isInRoom()) {
+    await mp.leaveRoom();
+  }
+  await signOutUser();
+  if (screenState !== 'playing') {
+    showMenu();
+  }
+});
+
+onAuthChange((user) => {
+  if (isGoogleUser(user)) {
+    currentAuthUid = user.uid;
+    authGuest.classList.add('hidden');
+    authUser.classList.remove('hidden');
+    const display = user.displayName || user.email?.split('@')[0] || '高塔玩家';
+    authName.textContent = display;
+    if (user.photoURL) {
+      authAvatar.src = user.photoURL;
+      authAvatar.classList.remove('hidden');
+    } else {
+      authAvatar.classList.add('hidden');
+    }
+    if (!inputNickname.value.trim()) {
+      inputNickname.value = display.slice(0, 12);
+    }
+  } else {
+    currentAuthUid = null;
+    authGuest.classList.remove('hidden');
+    authUser.classList.add('hidden');
+  }
+  if (screenState === 'leaderboard') {
+    void loadLeaderboardBoard(currentBoard);
+  }
+});
 
 btnMpCreate.addEventListener('click', async () => {
   clearMpError();

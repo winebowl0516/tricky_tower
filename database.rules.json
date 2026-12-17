@@ -23,6 +23,16 @@
           ".write": "auth != null && !data.exists() && root.child('rooms').child($roomCode).child('status').val() == 'playing'"
         }
       }
+    },
+    "leaderboards": {
+      "$board": {
+        ".read": true,
+        ".indexOn": ["value"],
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid && auth.token.firebase.sign_in_provider == 'google.com'",
+          ".validate": "newData.hasChildren(['name', 'value', 'updatedAt']) && newData.child('name').isString() && newData.child('name').val().length <= 32 && newData.child('value').isNumber() && newData.child('value').val() >= 0 && newData.child('updatedAt').isNumber()"
+        }
+      }
     }
   }
 }

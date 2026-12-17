@@ -1,9 +1,18 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInAnonymously, type User } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInAnonymously,
+  signInWithPopup,
+  signOut,
+  type Unsubscribe,
+  type User,
+} from 'firebase/auth';
 import { getDatabase } from 'firebase/database';
 
 /**
- * Firebase Web 應用程式設定（前端公開設定，安全性由 Realtime Database Rules 與匿名登入保護）。
+ * Firebase Web 應用程式設定（前端公開設定，安全性由 Realtime Database Rules 與登入驗證保護）。
  */
 const firebaseConfig = {
   apiKey: 'AIzaSyAJjazmBjgkXjQMRD7kgQbu4DH2Wxuo7bA',
@@ -20,9 +29,39 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getDatabase(app);
 
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
 let signInPromise: Promise<User> | null = null;
 
-/** 確保玩家已完成匿名登入，並回傳 User 物件 */
+/** 判斷目前使用者是否為 Google 正式登入（非匿名訪客） */
+export function isGoogleUser(user: User | null): user is User {
+  if (!user || user.isAnonymous) return false;
+  return user.providerData.some((p) => p.providerId === 'google.com');
+}
+
+/** 訂閱登入狀態變化 */
+export function onAuthChange(callback: (user: User | null) => void): Unsubscribe {
+  return onAuthStateChanged(auth, callback);
+}
+
+/** 使用 Google 帳號彈窗登入 */
+export async function signInWithGoogle(): Promise<User> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  signInPromise = null;
+  return cred.user;
+}
+
+/** 登出目前帳號 */
+export async function signOutUser(): Promise<void> {
+  signInPromise = null;
+  await signOut(auth);
+}
+
+/**
+ * 確保玩家已完成登入（供多人聯機使用）。
+ * 若已使用 Google 登入會直接沿用；否則自動以匿名訪客登入。
+ */
 export function ensureSignedIn(): Promise<User> {
   if (auth.currentUser) {
     return Promise.resolve(auth.currentUser);
