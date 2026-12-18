@@ -66,8 +66,8 @@ export const PHYSICS = {
   blockRestitution: 0.0,
   blockDensity: 0.0022,
   blockSlop: 0.04,
-  /** 原生休眠門檻（約 0.65 秒靜止後自動休眠消除抖動，有碰撞或變動立刻喚醒） */
-  sleepThreshold: 40,
+  /** 原生休眠門檻（配合 120Hz 雙子步進，約 0.6 秒靜止後自動休眠消除抖動） */
+  sleepThreshold: 72,
   platformFriction: 0.92,
   platformFrictionStatic: 1.6,
   /** 碰撞盒每邊微縮容差（總共少 1.0px），讓剛好 1 格寬的縫隙更容易順利插進去，外觀繪製仍維持滿格 */
@@ -134,24 +134,25 @@ export const MAGIC = {
   vineFallbackRadius: BLOCK_SIZE * 4.5,
   vineStiffness: 0.85,
   vineDamping: 0.2,
-  /** 岩石密度、摩擦倍率與落地鎮壓範圍 */
-  rockDensityMult: 8.0,
-  rockFriction: 1.2,
-  rockFrictionStaticMult: 3.5,
-  rockStabilizeRadius: BLOCK_SIZE * 3.8,
-  /** 浮島尺寸（像素）與生成偏移（固定在目前最高處偏左或偏右） */
+  /** 岩石密度、摩擦倍率與落地鎮壓範圍（避免過大質量比導致 Matter.js 求解器壓穿下方方塊） */
+  rockDensityMult: 2.5,
+  rockFriction: 1.4,
+  rockFrictionStaticMult: 4.0,
+  rockStabilizeRadius: BLOCK_SIZE * 4.0,
+  /** 浮島尺寸（像素）與生成偏移（固定在目前最高處偏左或偏右；物理厚度加厚防高速穿透） */
   islandWidth: BLOCK_SIZE * 2,
-  islandHeight: Math.round(BLOCK_SIZE * 0.52),
+  islandHeight: Math.round(BLOCK_SIZE * 0.72),
   islandOffsetAboveTop: BLOCK_SIZE * 0.8,
   islandSideOffsetX: BLOCK_SIZE * 2.8,
-  /** 巨型化縮放倍率 */
+  /** 巨型化縮放倍率與密度補償（面積 4×，密度 0.65× → 實質質量 2.6×，避免壓穿普通方塊） */
   giantScale: 2,
+  giantDensityMult: 0.65,
   /** 寒冰摩擦係數 */
   iceFriction: 0.04,
   iceFrictionStatic: 0.08,
-  /** 彈力氣球物理參數（輕盈且主動彈跳多次，避免被 Matter.js 靜止門檻吃掉） */
+  /** 彈力氣球物理參數（靠主動彈跳衝量表現輕盈，維持穩定質量比防穿模） */
   bouncyRestitution: 0.94,
-  bouncyDensityMult: 0.45,
+  bouncyDensityMult: 0.85,
   bouncyFriction: 0.22,
   bouncyBounceSpeeds: [7.6, 6.0, 4.5, 3.1] as readonly number[],
   /** 鎖定旋轉影響方塊數 */

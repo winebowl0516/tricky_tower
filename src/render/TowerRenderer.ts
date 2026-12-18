@@ -1075,7 +1075,7 @@ export class TowerRenderer {
       const left = isl.cx - isl.w / 2;
       const right = isl.cx + isl.w / 2;
       const top = isl.topY;
-      const coneDepth = Math.round(isl.h * 1.9);
+      const coneDepth = Math.round(isl.h * 1.45);
       const bob = Math.sin(this.elapsed * 2.6 + isl.id) * 2.8;
       ctx.save();
 

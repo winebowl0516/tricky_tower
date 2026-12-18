@@ -460,8 +460,12 @@ export class TowerEngine {
       this.hazardFlashAlpha = Math.max(0, this.hazardFlashAlpha - dt * 2.5);
     }
 
-    // 2. 推進 Matter.js 物理世界（交給原生休眠機制處理靜止，不人為介入速度阻尼）
-    Matter.Engine.update(this.engine, dt * 1000);
+    // 2. 以 2 次子步進推進 Matter.js 物理世界（等效 120Hz）並限制最高速度，徹底防止高速穿模
+    const subDtMs = (dt * 1000) / 2;
+    this.clampDynamicVelocities();
+    Matter.Engine.update(this.engine, subDtMs);
+    this.clampDynamicVelocities();
+    Matter.Engine.update(this.engine, subDtMs);
 
     // 3. 更新穩定度、高度、鏡頭焦點、勝負規則與移除掉落方塊
     this.evaluateTower(dt);
@@ -677,6 +681,9 @@ export class TowerEngine {
       piece.angle += diffAngle * rAlpha;
     }
 
+    // 2.5 防穿模推出：若下方動態方塊（例如彈力氣球或倒塌方塊）在物理步進中撞進空中方塊，立刻向上推出
+    this.depenetrateActivePiece();
+
     // 3. 垂直下落（子步進避免穿透；接觸時進入短暫滑步緩衝期，方便塞進凹槽）
     const fallSpeed = piece.isHardDropping
       ? CONTROL.hardDropSpeed
@@ -773,6 +780,9 @@ export class TowerEngine {
 
   private releaseActivePiece(isFreeFall: boolean, currentFallSpeed: number): void {
     if (!this.active) return;
+    if (!isFreeFall) {
+      this.depenetrateActivePiece();
+    }
     const piece = this.active;
     const exactAngle = piece.rotationSteps * HALF_PI;
     const colliders = PIECE_COLLIDERS[piece.kind];
@@ -781,7 +791,7 @@ export class TowerEngine {
     let friction: number = PHYSICS.blockFriction;
     let frictionStatic: number = PHYSICS.blockFrictionStatic;
     let restitution: number = PHYSICS.blockRestitution;
-    let density: number = PHYSICS.blockDensity;
+    let density: number = PHYSICS.blockDensity * (piece.scale > 1.5 ? MAGIC.giantDensityMult : 1);
 
     if (piece.modifier === 'rock') {
       density *= MAGIC.rockDensityMult;
@@ -1101,6 +1111,43 @@ export class TowerEngine {
     }
   }
 
+  /** 限制所有動態剛體的最高線速度與角速度，防止缺乏 CCD 的 Matter.js 發生高速穿模 */
+  private clampDynamicVelocities(): void {
+    const maxSpeed = 13;
+    const maxAngSpeed = 0.35;
+    const seen = new Set<number>();
+    for (const item of this.stacked) {
+      const b = item.body;
+      if (b.isStatic || b.isSleeping || seen.has(b.id)) continue;
+      seen.add(b.id);
+      const speed = Math.hypot(b.velocity.x, b.velocity.y);
+      if (speed > maxSpeed) {
+        const ratio = maxSpeed / speed;
+        Matter.Body.setVelocity(b, { x: b.velocity.x * ratio, y: b.velocity.y * ratio });
+      }
+      if (Math.abs(b.angularVelocity) > maxAngSpeed) {
+        Matter.Body.setAngularVelocity(b, Math.sign(b.angularVelocity) * maxAngSpeed);
+      }
+    }
+  }
+
+  /** 若空中 Kinematic 方塊與下方／側面動態方塊發生實質重疊，沿上方推出至安全位置 */
+  private depenetrateActivePiece(): void {
+    if (!this.active) return;
+    const piece = this.active;
+    let pushed = false;
+    for (let i = 0; i < 48; i++) {
+      if (!this.wouldCollide(piece.kind, piece.x, piece.y, piece.rotationSteps, true, piece.scale)) {
+        break;
+      }
+      piece.y -= 2;
+      pushed = true;
+    }
+    if (pushed) {
+      piece.prevY = piece.y;
+    }
+  }
+
   private tryRefreshLockDelay(): void {
     if (!this.active) return;
     if (this.active.lockTimer > 0 && this.active.lockResets < CONTROL.maxLockResets) {
@@ -1352,8 +1399,8 @@ export class TowerEngine {
         if (useSlideTolerance) {
           return other;
         }
-        // 垂直落地探測只接受真正的上下接觸（法線 Y 分量足夠大），忽略純左右擦邊
-        if (Math.abs(hit.normal.y) > 0.35) {
+        // 僅忽略極薄（<= 2.2px）的純左右擦邊；只要是上下接觸或已實質嵌入（depth > 2.2px）一律判定碰撞
+        if (Math.abs(hit.normal.y) > 0.35 || hit.depth > 2.2) {
           return other;
         }
       }
