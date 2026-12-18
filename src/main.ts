@@ -341,7 +341,7 @@ const input = new InputManager({
   onRestart: () => {
     if (mp.isInRoom()) return; // 聯機中禁止單獨重開
     if (screenState === 'menu') return;
-    startSoloRound(false);
+    startSoloRound(shouldAutoRollRandomSeed());
   },
   isPlaying: () => screenState === 'playing' && !mpMenuOpenDuringMatch,
 });
@@ -437,6 +437,14 @@ function getHazardLabel(level: HazardLevel): string {
   if (level === 'chaos') return '⛈️ 狂暴';
   if (level === 'normal') return '🌪️ 標準';
   return '🌤️ 無干擾';
+}
+
+/** 選用隨機地形／隨機底座且未手動指定種子時，重開或重選應自動換新種子 */
+function shouldAutoRollRandomSeed(): boolean {
+  return (
+    (selectedPlatform === 'procedural' || selectedPlatform === 'random') &&
+    inputSeed.value.trim().length === 0
+  );
 }
 
 function getPlatformLabel(type: PlatformChoice): string {
@@ -644,7 +652,7 @@ function showMenu(): void {
   clearOpponents();
   clearMpError();
 
-  const previewSeed = engine.getSeed();
+  const previewSeed = shouldAutoRollRandomSeed() ? createRandomSeed() : engine.getSeed();
   engine.setSoftDrop(false);
   engine.reset(previewSeed, {
     mode: selectedMode,
@@ -1618,8 +1626,8 @@ function syncMagicHud(snap: TowerSnapshot): void {
   }
 }
 
-function previewSelectedMode(): void {
-  const previewSeed = engine.getSeed();
+function previewSelectedMode(rerollSeed = false): void {
+  const previewSeed = rerollSeed ? createRandomSeed() : engine.getSeed();
   engine.reset(previewSeed, {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
@@ -1678,9 +1686,13 @@ hazardPills.forEach((pill) => {
 platformPills.forEach((pill) => {
   pill.addEventListener('click', () => {
     const plat = pill.dataset.platform as PlatformChoice | undefined;
-    if (!plat || plat === selectedPlatform) return;
+    if (!plat) return;
+    const isRandomChoice = plat === 'procedural' || plat === 'random';
+    const isSame = plat === selectedPlatform;
+    // 固定底座重複點擊不動作；隨機地形／隨機底座重複點擊（且未手動填種子）則立刻重抽預覽
+    if (isSame && !(isRandomChoice && inputSeed.value.trim().length === 0)) return;
     selectedPlatform = plat;
-    previewSelectedMode();
+    previewSelectedMode(isRandomChoice && inputSeed.value.trim().length === 0);
   });
 });
 
@@ -1969,7 +1981,7 @@ btnPause.addEventListener('click', () => {
 
 btnRestart.addEventListener('click', () => {
   if (mp.isInRoom()) return;
-  startSoloRound(false);
+  startSoloRound(shouldAutoRollRandomSeed());
 });
 
 btnSound.addEventListener('click', () => {
