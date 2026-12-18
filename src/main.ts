@@ -773,6 +773,17 @@ function formatBoardValue(boardId: BaseBoardId, value: number): string {
   return `${value.toFixed(1)}m`;
 }
 
+function formatRecordDate(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (d.getFullYear() !== now.getFullYear()) {
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  }
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoardId): void {
   lbList.innerHTML = '';
   entries.forEach((entry, idx) => {
@@ -785,8 +796,49 @@ function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoar
     const avatarHtml = entry.photo
       ? `<img class="lb-avatar" src="${escapeHtml(entry.photo)}" alt="" referrerpolicy="no-referrer" />`
       : '<span class="lb-avatar" aria-hidden="true"></span>';
+    const dateText = formatRecordDate(entry.updatedAt);
+    const seedHtml = entry.seed
+      ? `<button class="lb-seed-btn" type="button" data-lb-seed="${escapeHtml(entry.seed)}" title="點擊帶入此種子並挑戰同張圖">#${escapeHtml(entry.seed)}</button>`
+      : '';
 
-    li.innerHTML = `<span class="lb-player"><span>${medal}</span>${avatarHtml}<span class="lb-name">${escapeHtml(entry.name + isMe)}</span></span><span class="pl-meta">${formatBoardValue(boardId, entry.value)}</span>`;
+    li.innerHTML = `<span class="lb-player"><span>${medal}</span>${avatarHtml}<span class="lb-info"><span class="lb-name">${escapeHtml(entry.name + isMe)}</span>${dateText ? `<span class="lb-date">${dateText}</span>` : ''}</span></span><span class="lb-right"><span class="pl-meta">${formatBoardValue(boardId, entry.value)}</span>${seedHtml}</span>`;
+
+    const seedBtn = li.querySelector<HTMLButtonElement>('.lb-seed-btn');
+    if (seedBtn && entry.seed) {
+      const targetSeed = entry.seed;
+      seedBtn.addEventListener('click', () => {
+        if (boardId === 'race_15') {
+          selectedMode = 'race';
+          selectedRaceTarget = 15;
+        } else if (boardId === 'race_25') {
+          selectedMode = 'race';
+          selectedRaceTarget = 25;
+        } else if (boardId === 'race_40') {
+          selectedMode = 'race';
+          selectedRaceTarget = 40;
+        } else if (boardId === 'survival') {
+          selectedMode = 'survival';
+        } else if (boardId === 'puzzle') {
+          selectedMode = 'puzzle';
+        }
+        if (boardId !== 'puzzle') {
+          selectedHazard = currentBoardHazard;
+        }
+        selectedPlatform = currentBoardPlatform;
+        inputSeed.value = targetSeed;
+        void navigator.clipboard?.writeText(targetSeed).catch(() => {});
+        engine.reset(targetSeed, {
+          mode: selectedMode,
+          raceTargetMeters: selectedRaceTarget,
+          maxLives: RULES.survivalLives,
+          hazardLevel: selectedHazard,
+          platformType: resolvePlatformChoice(selectedPlatform, targetSeed),
+          magicEnabled: DEBUG_MAGIC,
+        });
+        showMenu();
+      });
+    }
+
     lbList.appendChild(li);
   });
 }
@@ -955,6 +1007,7 @@ function getSubmittableScore(
   hazardLevel: HazardLevel;
   platformType: PlatformType;
   value: number;
+  seed: string;
 } | null {
   // 未開啟魔法的成績皆可依「模式 × 干擾強度 × 實際底座」計入全球排行榜
   if (snap.magic.enabled) return null;
@@ -965,6 +1018,7 @@ function getSubmittableScore(
       hazardLevel: snap.hazardLevel,
       platformType: snap.platformType,
       value: snap.elapsedSeconds,
+      seed: snap.seed,
     };
   }
   if (snap.mode === 'survival' && snap.bestHeightMeters > 0) {
@@ -973,6 +1027,7 @@ function getSubmittableScore(
       hazardLevel: snap.hazardLevel,
       platformType: snap.platformType,
       value: snap.bestHeightMeters,
+      seed: snap.seed,
     };
   }
   if (snap.mode === 'puzzle' && snap.puzzleScore > 0) {
@@ -981,6 +1036,7 @@ function getSubmittableScore(
       hazardLevel: 'off',
       platformType: snap.platformType,
       value: snap.puzzleScore,
+      seed: snap.seed,
     };
   }
   return null;
@@ -997,7 +1053,8 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
         scorePayload.boardId,
         scorePayload.hazardLevel,
         scorePayload.value,
-        scorePayload.platformType
+        scorePayload.platformType,
+        scorePayload.seed
       );
     }
     if (status === 'won') {
@@ -1069,7 +1126,8 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
       scorePayload.boardId,
       scorePayload.hazardLevel,
       scorePayload.value,
-      scorePayload.platformType
+      scorePayload.platformType,
+      scorePayload.seed
     ).then((res) => {
       if (screenState !== 'result') return;
       const platLabel = getPlatformLabel(scorePayload.platformType);

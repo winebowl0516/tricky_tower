@@ -10,6 +10,8 @@ export interface LeaderboardEntry {
   photo: string;
   value: number;
   updatedAt: number;
+  /** 本筆紀錄使用的種子碼（舊紀錄可能沒有） */
+  seed?: string;
 }
 
 export interface BoardMeta {
@@ -71,7 +73,8 @@ export async function submitScore(
   baseId: BaseBoardId,
   hazardLevel: HazardLevel,
   rawValue: number,
-  platformType: PlatformType = 'normal'
+  platformType: PlatformType = 'normal',
+  seed = ''
 ): Promise<SubmitScoreResult> {
   const user = auth.currentUser;
   if (!isGoogleUser(user)) {
@@ -101,11 +104,13 @@ export async function submitScore(
     const name = (user.displayName || user.email?.split('@')[0] || '高塔玩家').trim().slice(0, 32);
     const photo = typeof user.photoURL === 'string' ? user.photoURL : '';
 
+    const cleanSeed = seed.trim().toUpperCase().slice(0, 16);
     await set(entryRef, {
       name,
       photo,
       value,
       updatedAt: Date.now(),
+      ...(cleanSeed ? { seed: cleanSeed } : {}),
     });
     return { status: 'uploaded' };
   } catch {
@@ -142,6 +147,7 @@ export async function fetchLeaderboard(
       photo: typeof val.photo === 'string' ? val.photo : '',
       value: val.value,
       updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
+      seed: typeof val.seed === 'string' ? val.seed : undefined,
     });
   });
 
