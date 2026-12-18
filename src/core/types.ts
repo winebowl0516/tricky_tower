@@ -7,6 +7,21 @@ export type GameMode = 'race' | 'survival' | 'puzzle' | 'endless';
 /** 地圖環境干擾強度 */
 export type HazardLevel = 'off' | 'normal' | 'chaos';
 
+/** 城堡底座形狀（物理與渲染共用幾何定義） */
+export type PlatformType = 'normal' | 'narrow' | 'wide' | 'split' | 'stepped';
+
+/** 單一底座區塊（世界座標，以頂面中心 (topCenterX, topY) 定義） */
+export interface PlatformSegment {
+  /** 中心 X */
+  cx: number;
+  /** 頂面 Y（往上為負，0 為基準海平面上方高度） */
+  topY: number;
+  /** 寬度（像素） */
+  w: number;
+  /** 厚度（像素） */
+  h: number;
+}
+
 /** 地圖干擾事件類型 */
 export type HazardKind = 'wind' | 'lightning' | 'fog';
 
@@ -39,6 +54,8 @@ export interface GameConfig {
   maxLives: number;
   /** 地圖環境干擾強度 */
   hazardLevel: HazardLevel;
+  /** 底座形狀 */
+  platformType: PlatformType;
 }
 
 /** 相對於質心的方格座標（單位：格） */
@@ -102,6 +119,8 @@ export interface TowerSnapshot {
   endReason: RoundEndReason;
   /** 地圖干擾強度 */
   hazardLevel: HazardLevel;
+  /** 底座形狀 */
+  platformType: PlatformType;
   /** 目前地圖干擾事件狀態 */
   hazard: HazardSnapshot;
   stacked: PieceSnapshot[];

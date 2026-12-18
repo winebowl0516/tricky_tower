@@ -8,8 +8,7 @@ import {
   PHYSICS,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
-  PLATFORM_HEIGHT,
-  PLATFORM_WIDTH,
+  PLATFORM_SHAPES,
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
@@ -22,6 +21,7 @@ import type {
   HazardSnapshot,
   PieceKind,
   PieceSnapshot,
+  PlatformType,
   RoundEndReason,
   RoundStatus,
   TowerEvents,
@@ -74,7 +74,7 @@ const HALF_PI = Math.PI / 2;
 export class TowerEngine {
   private readonly engine: Matter.Engine;
   private readonly world: Matter.World;
-  private readonly platform: Matter.Body;
+  private platformBodies: Matter.Body[] = [];
   /** 垂直落地探測剛體（精確尺寸，避免嵌入下方方塊才觸發釋放） */
   private readonly probeExact: Matter.Body[];
   /** 水平側滑探測剛體（微縮 1.4px，允許緊貼高塔側面滑下不卡住） */
@@ -130,6 +130,7 @@ export class TowerEngine {
       raceTargetMeters: config?.raceTargetMeters ?? RULES.raceTargets[0],
       maxLives: config?.maxLives ?? RULES.survivalLives,
       hazardLevel: config?.hazardLevel ?? 'normal',
+      platformType: config?.platformType ?? 'normal',
     };
     this.lives = this.config.maxLives;
     this.bag = new PieceBag(this.seed);
@@ -145,22 +146,8 @@ export class TowerEngine {
     });
     this.world = this.engine.world;
 
-    // 城堡石造底座（頂面位於 y = 0）
-    this.platform = Matter.Bodies.rectangle(
-      0,
-      PLATFORM_HEIGHT / 2,
-      PLATFORM_WIDTH,
-      PLATFORM_HEIGHT,
-      {
-        isStatic: true,
-        friction: PHYSICS.platformFriction,
-        frictionStatic: PHYSICS.platformFrictionStatic,
-        restitution: 0.0,
-        slop: PHYSICS.blockSlop,
-        label: 'platform',
-      }
-    );
-    Matter.Composite.add(this.world, this.platform);
+    // 依底座類型建立城堡石造靜態剛體
+    this.rebuildPlatform(this.config.platformType);
 
     // 垂直落地探測與水平側滑探測採用與實際剛體一致的微縮容差，讓 1 格寬縫隙好進且不誤觸發側面落地
     const exactSize = BLOCK_SIZE - PHYSICS.colliderInset;
@@ -203,12 +190,18 @@ export class TowerEngine {
     this.lastAnnouncedBest = 0;
 
     if (newConfig) {
+      const nextPlatform = newConfig.platformType ?? this.config.platformType;
+      const platformChanged = nextPlatform !== this.config.platformType;
       this.config = {
         mode: newConfig.mode ?? this.config.mode,
         raceTargetMeters: newConfig.raceTargetMeters ?? this.config.raceTargetMeters,
         maxLives: newConfig.maxLives ?? this.config.maxLives,
         hazardLevel: newConfig.hazardLevel ?? this.config.hazardLevel,
+        platformType: nextPlatform,
       };
+      if (platformChanged) {
+        this.rebuildPlatform(this.config.platformType);
+      }
     }
     this.lives = this.config.maxLives;
 
@@ -423,6 +416,7 @@ export class TowerEngine {
       puzzleScore: this.puzzleScore,
       endReason: this.endReason,
       hazardLevel: this.config.hazardLevel,
+      platformType: this.config.platformType,
       hazard: this.getHazardSnapshot(),
       stacked: stackedSnapshots,
       active: activeSnapshot,
@@ -711,7 +705,8 @@ export class TowerEngine {
     if (this.hazardFlashAlpha > 0) {
       this.hazardFlashAlpha = Math.max(0, this.hazardFlashAlpha - dt * 2.6);
     }
-    if (this.config.hazardLevel === 'off') return;
+    // 益智模式或關閉干擾時不觸發自然災害
+    if (this.config.hazardLevel === 'off' || this.config.mode === 'puzzle') return;
 
     const tuning = this.config.hazardLevel === 'chaos' ? HAZARDS.chaos : HAZARDS.normal;
 
@@ -1032,8 +1027,26 @@ export class TowerEngine {
     this.events.onRoundEnd?.({ status: result, snapshot: this.getSnapshot(1) });
   }
 
+  private rebuildPlatform(type: PlatformType): void {
+    for (const body of this.platformBodies) {
+      Matter.Composite.remove(this.world, body);
+    }
+    const segments = PLATFORM_SHAPES[type] ?? PLATFORM_SHAPES.normal;
+    this.platformBodies = segments.map((seg, idx) =>
+      Matter.Bodies.rectangle(seg.cx, seg.topY + seg.h / 2, seg.w, seg.h, {
+        isStatic: true,
+        friction: PHYSICS.platformFriction,
+        frictionStatic: PHYSICS.platformFrictionStatic,
+        restitution: 0.0,
+        slop: PHYSICS.blockSlop,
+        label: `platform_${type}_${idx}`,
+      })
+    );
+    Matter.Composite.add(this.world, this.platformBodies);
+  }
+
   private getObstacles(): Matter.Body[] {
-    const bodies: Matter.Body[] = [this.platform];
+    const bodies: Matter.Body[] = [...this.platformBodies];
     for (const item of this.stacked) {
       bodies.push(item.body);
     }
@@ -1095,8 +1108,14 @@ export class TowerEngine {
 
     let landingY: number | null = null;
 
-    if (right > -PLATFORM_WIDTH / 2 && left < PLATFORM_WIDTH / 2 && 0 >= bottom) {
-      landingY = 0;
+    // 檢查所有底座區塊（雙島中間空隙會自然穿透，階梯兩側會精準停在各自高度）
+    for (const plat of this.platformBodies) {
+      const b = plat.bounds;
+      if (right > b.min.x && left < b.max.x && b.min.y >= bottom - 2) {
+        if (landingY === null || b.min.y < landingY) {
+          landingY = b.min.y;
+        }
+      }
     }
 
     for (const item of this.stacked) {

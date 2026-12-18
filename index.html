@@ -147,12 +147,23 @@
               </div>
             </div>
 
-            <div class="race-targets">
+            <div id="hazard-row" class="race-targets">
               <span class="race-label">地圖干擾</span>
               <div class="race-pills">
                 <button class="hazard-pill" data-hazard="off" type="button">🌤️ 無</button>
                 <button class="hazard-pill active" data-hazard="normal" type="button">🌪️ 標準</button>
                 <button class="hazard-pill" data-hazard="chaos" type="button">⛈️ 狂暴</button>
+              </div>
+            </div>
+
+            <div class="race-targets race-targets-wrap">
+              <span class="race-label">底座形狀</span>
+              <div class="race-pills platform-pills">
+                <button class="platform-pill active" data-platform="normal" type="button">🏰 標準</button>
+                <button class="platform-pill" data-platform="narrow" type="button">🗼 狹窄</button>
+                <button class="platform-pill" data-platform="wide" type="button">🏟️ 寬廣</button>
+                <button class="platform-pill" data-platform="split" type="button">🌉 雙島</button>
+                <button class="platform-pill" data-platform="stepped" type="button">🪜 階梯</button>
               </div>
             </div>
 
@@ -201,10 +212,17 @@
                 <button class="mp-trophy-pill active" data-mp-trophy="10" type="button">🏆 10 盃</button>
                 <button class="mp-trophy-pill" data-mp-trophy="15" type="button">🏆 15 盃</button>
               </div>
-              <div class="race-pills mp-race-pills">
+              <div id="mp-hazard-row" class="race-pills mp-race-pills">
                 <button class="mp-hazard-pill" data-mp-hazard="off" type="button">🌤️ 無干擾</button>
                 <button class="mp-hazard-pill active" data-mp-hazard="normal" type="button">🌪️ 標準</button>
                 <button class="mp-hazard-pill" data-mp-hazard="chaos" type="button">⛈️ 狂暴</button>
+              </div>
+              <div class="race-pills mp-race-pills platform-pills">
+                <button class="mp-platform-pill active" data-mp-platform="normal" type="button">🏰 標準</button>
+                <button class="mp-platform-pill" data-mp-platform="narrow" type="button">🗼 狹窄</button>
+                <button class="mp-platform-pill" data-mp-platform="wide" type="button">🏟️ 寬廣</button>
+                <button class="mp-platform-pill" data-mp-platform="split" type="button">🌉 雙島</button>
+                <button class="mp-platform-pill" data-mp-platform="stepped" type="button">🪜 階梯</button>
               </div>
             </div>
             <div id="mp-guest-config" class="mode-record hidden">模式：🏁 競速 15m</div>
@@ -227,7 +245,7 @@
               <button class="lb-tab" data-board="survival" type="button">❤️ 生存</button>
               <button class="lb-tab" data-board="puzzle" type="button">🧩 益智</button>
             </div>
-            <div class="race-pills lb-hazard-pills" role="tablist" aria-label="干擾強度篩選">
+            <div id="lb-hazard-row" class="race-pills lb-hazard-pills" role="tablist" aria-label="干擾強度篩選">
               <button class="lb-hazard-pill" data-lb-hazard="off" type="button">🌤️ 無干擾</button>
               <button class="lb-hazard-pill active" data-lb-hazard="normal" type="button">🌪️ 標準</button>
               <button class="lb-hazard-pill" data-lb-hazard="chaos" type="button">⛈️ 狂暴</button>

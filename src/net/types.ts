@@ -1,5 +1,12 @@
 import { RULES } from '../core/constants';
-import type { GameMode, HazardLevel, PieceKind, RoundStatus, TowerSnapshot } from '../core/types';
+import type {
+  GameMode,
+  HazardLevel,
+  PieceKind,
+  PlatformType,
+  RoundStatus,
+  TowerSnapshot,
+} from '../core/types';
 
 export type RoomStatus = 'waiting' | 'playing';
 export type MultiplayerMode = Extract<GameMode, 'race' | 'survival' | 'puzzle'>;
@@ -50,6 +57,7 @@ export interface RoomData {
   mode: MultiplayerMode;
   raceTargetMeters: number;
   hazardLevel?: HazardLevel;
+  platformType?: PlatformType;
   /** 是否為錦標賽三模式輪換（競速 → 生存 → 益智） */
   rotateModes?: boolean;
   /** 錦標賽奪冠目標獎盃數（預設 10） */
@@ -123,7 +131,8 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
 export function decodeCompactSnapshot(
   compact: CompactSnapshot,
   mode: MultiplayerMode,
-  raceTargetMeters: number
+  raceTargetMeters: number,
+  platformType: PlatformType = 'normal'
 ): TowerSnapshot {
   const status: RoundStatus = compact.st === 1 ? 'won' : compact.st === 2 ? 'lost' : 'playing';
   const stacked = Array.isArray(compact.s)
@@ -167,6 +176,7 @@ export function decodeCompactSnapshot(
     puzzleScore: compact.sc ?? 0,
     endReason: null,
     hazardLevel: 'off',
+    platformType,
     hazard: {
       kind: null,
       phase: 'none',

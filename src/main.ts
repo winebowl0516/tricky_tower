@@ -3,7 +3,13 @@ import { SoundEngine } from './audio/SoundEngine';
 import { FIXED_DT, MAX_FRAME_DT, RULES } from './core/constants';
 import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
-import type { GameMode, HazardLevel, PieceKind, TowerSnapshot } from './core/types';
+import type {
+  GameMode,
+  HazardLevel,
+  PieceKind,
+  PlatformType,
+  TowerSnapshot,
+} from './core/types';
 import { InputManager } from './input/InputManager';
 import {
   isGoogleUser,
@@ -105,6 +111,7 @@ const overlaySubtitle = getRequiredEl<HTMLElement>('overlay-subtitle');
 const overlayDesc = getRequiredEl<HTMLElement>('overlay-desc');
 const modeSelector = getRequiredEl<HTMLElement>('mode-selector');
 const raceTargetRow = getRequiredEl<HTMLElement>('race-target-row');
+const hazardRow = getRequiredEl<HTMLElement>('hazard-row');
 const modeRecord = getRequiredEl<HTMLElement>('mode-record');
 
 // 聯機面板元素
@@ -119,6 +126,7 @@ const roomCopyHint = getRequiredEl<HTMLElement>('room-copy-hint');
 const mpHostConfig = getRequiredEl<HTMLElement>('mp-host-config');
 const mpGuestConfig = getRequiredEl<HTMLElement>('mp-guest-config');
 const mpRaceTargets = getRequiredEl<HTMLElement>('mp-race-targets');
+const mpHazardRow = getRequiredEl<HTMLElement>('mp-hazard-row');
 const roomPlayerCount = getRequiredEl<HTMLElement>('room-player-count');
 const roomPlayerList = getRequiredEl<HTMLUListElement>('room-player-list');
 
@@ -135,6 +143,7 @@ const leaderboardPanel = getRequiredEl<HTMLElement>('leaderboard-panel');
 const lbStatus = getRequiredEl<HTMLElement>('lb-status');
 const lbList = getRequiredEl<HTMLUListElement>('lb-list');
 const lbTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-tab'));
+const lbHazardRow = getRequiredEl<HTMLElement>('lb-hazard-row');
 const lbHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-hazard-pill'));
 
 // 結算元素
@@ -175,10 +184,12 @@ const btnRestart = getRequiredEl<HTMLButtonElement>('btn-restart');
 const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab'));
 const racePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.race-pill'));
 const hazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.hazard-pill'));
+const platformPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.platform-pill'));
 const mpModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-mode-tab'));
 const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-race-pill'));
 const mpTrophyPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-trophy-pill'));
 const mpHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-hazard-pill'));
+const mpPlatformPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-platform-pill'));
 
 const sound = new SoundEngine();
 const renderer = new TowerRenderer(canvas);
@@ -187,6 +198,7 @@ const opponentViews = new Map<string, OpponentView>();
 let selectedMode: GameMode = 'race';
 let selectedRaceTarget: number = RULES.raceTargets[0];
 let selectedHazard: HazardLevel = 'normal';
+let selectedPlatform: PlatformType = 'normal';
 let screenState: ScreenState = 'menu';
 let showGuides = true;
 let lowFx = loadLowFx();
@@ -253,6 +265,7 @@ const engine = new TowerEngine(
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
+    platformType: selectedPlatform,
   }
 );
 
@@ -363,6 +376,14 @@ function getHazardLabel(level: HazardLevel): string {
   return '🌤️ 無干擾';
 }
 
+function getPlatformLabel(type: PlatformType): string {
+  if (type === 'narrow') return '🗼 狹窄';
+  if (type === 'wide') return '🏟️ 寬廣';
+  if (type === 'split') return '🌉 雙島';
+  if (type === 'stepped') return '🪜 階梯';
+  return '🏰 標準';
+}
+
 function getModeBadgeText(mode: GameMode, target: number): string {
   if (mode === 'race') return `🏁 競速 ${target}m`;
   if (mode === 'survival') return '❤️ 生存';
@@ -412,8 +433,13 @@ function updateModeSelectorUi(): void {
   hazardPills.forEach((pill) => {
     pill.classList.toggle('active', pill.dataset.hazard === selectedHazard);
   });
+  platformPills.forEach((pill) => {
+    pill.classList.toggle('active', pill.dataset.platform === selectedPlatform);
+  });
 
   raceTargetRow.classList.toggle('hidden', selectedMode !== 'race');
+  // 益智模式不啟用自然災害，直接隱藏干擾選項
+  hazardRow.classList.toggle('hidden', selectedMode === 'puzzle');
 
   if (selectedMode === 'race') {
     const best = records.raceBestSeconds[String(selectedRaceTarget)];
@@ -468,6 +494,7 @@ function showMenu(): void {
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
+    platformType: selectedPlatform,
   });
   lastNextKind = null;
 
@@ -516,7 +543,9 @@ function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel
 async function loadLeaderboardBoard(boardId: BaseBoardId, hazardLevel: HazardLevel): Promise<void> {
   currentBoard = boardId;
   currentBoardHazard = hazardLevel;
+  const isPuzzle = boardId === 'puzzle';
   lbTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.board === boardId));
+  lbHazardRow.classList.toggle('hidden', isPuzzle);
   lbHazardPills.forEach((pill) =>
     pill.classList.toggle('active', pill.dataset.lbHazard === hazardLevel)
   );
@@ -525,11 +554,14 @@ async function loadLeaderboardBoard(boardId: BaseBoardId, hazardLevel: HazardLev
   lbStatus.classList.remove('hidden');
 
   try {
-    const entries = await fetchLeaderboard(boardId, hazardLevel, 20);
+    const entries = await fetchLeaderboard(boardId, isPuzzle ? 'off' : hazardLevel, 20);
     if (currentBoard !== boardId || currentBoardHazard !== hazardLevel) return;
 
     if (entries.length === 0) {
-      lbStatus.textContent = `「${getBoardMeta(boardId).label} · ${getHazardLabel(hazardLevel)}」還沒有紀錄，快來當第一名！`;
+      const label = isPuzzle
+        ? getBoardMeta(boardId).label
+        : `${getBoardMeta(boardId).label} · ${getHazardLabel(hazardLevel)}`;
+      lbStatus.textContent = `「${label}」還沒有紀錄，快來當第一名！`;
       return;
     }
 
@@ -615,6 +647,8 @@ function showMpRoom(room: RoomData): void {
   const isRotate = room.rotateModes ?? true;
   const targetTrophies = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const roomHazard: HazardLevel = room.hazardLevel ?? 'normal';
+  const roomPlatform: PlatformType = room.platformType ?? 'normal';
+  const isPuzzleOnly = !isRotate && room.mode === 'puzzle';
   if (isHost) {
     mpModeTabs.forEach((tab) => {
       const m = tab.dataset.mpMode;
@@ -622,6 +656,7 @@ function showMpRoom(room: RoomData): void {
       tab.classList.toggle('active', active);
     });
     mpRaceTargets.classList.toggle('hidden', isRotate || room.mode !== 'race');
+    mpHazardRow.classList.toggle('hidden', isPuzzleOnly);
     mpRacePills.forEach((pill) =>
       pill.classList.toggle('active', Number(pill.dataset.mpTarget) === room.raceTargetMeters)
     );
@@ -631,12 +666,16 @@ function showMpRoom(room: RoomData): void {
     mpHazardPills.forEach((pill) =>
       pill.classList.toggle('active', pill.dataset.mpHazard === roomHazard)
     );
+    mpPlatformPills.forEach((pill) =>
+      pill.classList.toggle('active', pill.dataset.mpPlatform === roomPlatform)
+    );
     btnMpStart.classList.remove('hidden');
     const count = room.players ? Object.keys(room.players).length : 0;
     btnMpStart.textContent = count >= 2 ? `開始錦標賽（${count} 人）` : '1 人先開局練習';
   } else {
     const modeText = isRotate ? '🏆 三模式輪換' : getModeBadgeText(room.mode, room.raceTargetMeters);
-    mpGuestConfig.textContent = `${modeText} · 先達 ${targetTrophies}🏆 奪冠 · ${getHazardLabel(roomHazard)}`;
+    const hazText = isPuzzleOnly ? '' : ` · ${getHazardLabel(roomHazard)}`;
+    mpGuestConfig.textContent = `${modeText} · ${targetTrophies}🏆 · ${getPlatformLabel(roomPlatform)}${hazText}`;
   }
 
   btnMpLeave.classList.remove('hidden');
@@ -713,6 +752,9 @@ function getSubmittableScore(
   status: 'won' | 'lost',
   snap: TowerSnapshot
 ): { boardId: BaseBoardId; hazardLevel: HazardLevel; value: number } | null {
+  // 為維持排行榜公平性，僅標準底座計入全球排行榜
+  if (snap.platformType !== 'normal') return null;
+
   if (snap.mode === 'race' && status === 'won') {
     return {
       boardId: getBaseBoardId('race', snap.raceTargetMeters) ?? 'race_15',
@@ -724,7 +766,7 @@ function getSubmittableScore(
     return { boardId: 'survival', hazardLevel: snap.hazardLevel, value: snap.bestHeightMeters };
   }
   if (snap.mode === 'puzzle' && snap.puzzleScore > 0) {
-    return { boardId: 'puzzle', hazardLevel: snap.hazardLevel, value: snap.puzzleScore };
+    return { boardId: 'puzzle', hazardLevel: 'off', value: snap.puzzleScore };
   }
   return null;
 }
@@ -806,7 +848,10 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
     void submitScore(scorePayload.boardId, scorePayload.hazardLevel, scorePayload.value).then(
       (res) => {
         if (screenState !== 'result') return;
-        const boardLabel = `${getBoardMeta(scorePayload.boardId).label} · ${getHazardLabel(scorePayload.hazardLevel)}`;
+        const boardLabel =
+          scorePayload.boardId === 'puzzle'
+            ? getBoardMeta(scorePayload.boardId).label
+            : `${getBoardMeta(scorePayload.boardId).label} · ${getHazardLabel(scorePayload.hazardLevel)}`;
         if (res.status === 'uploaded') {
           resultLbNote.textContent = `🌐 已更新「${boardLabel}」全球榜！`;
           resultLbNote.classList.remove('hidden');
@@ -816,6 +861,9 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
         }
       }
     );
+  } else if (snap.platformType !== 'normal' && snap.mode !== 'endless') {
+    resultLbNote.textContent = `已使用「${getPlatformLabel(snap.platformType)}」底座（僅標準底座計入全球榜）`;
+    resultLbNote.classList.remove('hidden');
   }
 
   if (status === 'won') {
@@ -994,6 +1042,7 @@ function handleRoomUpdate(room: RoomData | null): void {
       raceTargetMeters: room.raceTargetMeters,
       maxLives: RULES.survivalLives,
       hazardLevel: room.hazardLevel ?? 'normal',
+      platformType: room.platformType ?? 'normal',
     });
     // 開賽先推送一次初始快照
     mp.publishSnapshot(engine.getSnapshot(1), true);
@@ -1119,7 +1168,12 @@ function syncOpponents(room: RoomData): void {
     // 僅在收到新快照時才重繪迷你畫布（約 9Hz），超級省效能
     if (compact.t !== view.lastTimestamp) {
       view.lastTimestamp = compact.t;
-      const decoded = decodeCompactSnapshot(compact, room.mode, room.raceTargetMeters);
+      const decoded = decodeCompactSnapshot(
+        compact,
+        room.mode,
+        room.raceTargetMeters,
+        room.platformType ?? 'normal'
+      );
       view.renderer.render(decoded, 0, { showGuides: false, lowFx: true, compact: true });
     }
   }
@@ -1135,6 +1189,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
+    platformType: selectedPlatform,
   });
   lastNextKind = null;
   brokeRecordThisRound = false;
@@ -1262,6 +1317,7 @@ function previewSelectedMode(): void {
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
+    platformType: selectedPlatform,
   });
   lastNextKind = null;
   updateModeSelectorUi();
@@ -1306,6 +1362,15 @@ hazardPills.forEach((pill) => {
     const level = pill.dataset.hazard as HazardLevel | undefined;
     if (!level || level === selectedHazard) return;
     selectedHazard = level;
+    previewSelectedMode();
+  });
+});
+
+platformPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const plat = pill.dataset.platform as PlatformType | undefined;
+    if (!plat || plat === selectedPlatform) return;
+    selectedPlatform = plat;
     previewSelectedMode();
   });
 });
@@ -1376,7 +1441,24 @@ mpHazardPills.forEach((pill) => {
       room.raceTargetMeters,
       level,
       room.rotateModes ?? true,
-      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES
+      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES,
+      room.platformType ?? 'normal'
+    );
+  });
+});
+
+mpPlatformPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const plat = pill.dataset.mpPlatform as PlatformType | undefined;
+    const room = mp.getCurrentRoom();
+    if (!plat || !room || (room.platformType ?? 'normal') === plat) return;
+    void mp.updateRoomConfig(
+      room.mode,
+      room.raceTargetMeters,
+      room.hazardLevel ?? 'normal',
+      room.rotateModes ?? true,
+      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES,
+      plat
     );
   });
 });
@@ -1473,7 +1555,15 @@ btnMpCreate.addEventListener('click', async () => {
     selectedMode === 'survival' || selectedMode === 'puzzle' ? selectedMode : 'race';
   btnMpCreate.disabled = true;
   btnMpCreate.textContent = '建立中…';
-  await mp.createRoom(nick, mpMode, selectedRaceTarget, selectedHazard);
+  await mp.createRoom(
+    nick,
+    mpMode,
+    selectedRaceTarget,
+    selectedHazard,
+    true,
+    DEFAULT_TARGET_TROPHIES,
+    selectedPlatform
+  );
   btnMpCreate.disabled = false;
   btnMpCreate.textContent = '建立新房間';
 });

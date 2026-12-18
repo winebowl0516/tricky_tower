@@ -1,4 +1,4 @@
-import type { PieceKind } from './types';
+import type { PieceKind, PlatformSegment, PlatformType } from './types';
 
 /** 單一正方形格子的像素尺寸 */
 export const BLOCK_SIZE = 42;
@@ -9,10 +9,33 @@ export const HALF_BLOCK = BLOCK_SIZE / 2;
 /** 換算公尺的比例（1 格 = 1 公尺） */
 export const PIXELS_PER_METER = BLOCK_SIZE;
 
-/** 城堡底座寬度（6 格）與高度 */
+/** 城堡標準底座寬度（6 格）與高度 */
 export const PLATFORM_WIDTH = BLOCK_SIZE * 6;
 export const PLATFORM_HALF_WIDTH = PLATFORM_WIDTH / 2;
 export const PLATFORM_HEIGHT = 76;
+
+/**
+ * 5 種底座形狀的共用幾何定義（Matter.js 靜態剛體與 Canvas 渲染完全一致）。
+ * 所有區塊皆以 (cx, topY, w, h) 表示，topY = 0 為基準頂面。
+ */
+export const PLATFORM_SHAPES: Record<PlatformType, readonly PlatformSegment[]> = {
+  // 標準：6 格平整平台
+  normal: [{ cx: 0, topY: 0, w: BLOCK_SIZE * 6, h: PLATFORM_HEIGHT }],
+  // 狹窄：4 格平整平台（高難度重心平衡）
+  narrow: [{ cx: 0, topY: 0, w: BLOCK_SIZE * 4, h: PLATFORM_HEIGHT }],
+  // 寬廣：8 格平整平台（適合練習塞方塊）
+  wide: [{ cx: 0, topY: 0, w: BLOCK_SIZE * 8, h: PLATFORM_HEIGHT }],
+  // 雙島：左右各 2.5 格，中間留 1.5 格裂縫
+  split: [
+    { cx: -BLOCK_SIZE * 2.0, topY: 0, w: BLOCK_SIZE * 2.5, h: PLATFORM_HEIGHT },
+    { cx: BLOCK_SIZE * 2.0, topY: 0, w: BLOCK_SIZE * 2.5, h: PLATFORM_HEIGHT },
+  ],
+  // 階梯：左 3 格高半格（其實用 1 格落差剛好吻合四格方塊！），右 3 格在基準面
+  stepped: [
+    { cx: -BLOCK_SIZE * 1.5, topY: -BLOCK_SIZE, w: BLOCK_SIZE * 3, h: PLATFORM_HEIGHT + BLOCK_SIZE },
+    { cx: BLOCK_SIZE * 1.5, topY: 0, w: BLOCK_SIZE * 3, h: PLATFORM_HEIGHT },
+  ],
+};
 
 /** 操控方塊的水平移動邊界 */
 export const PLAYFIELD_HALF_WIDTH = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.5;

@@ -10,7 +10,7 @@ import {
 } from 'firebase/database';
 import { RULES } from '../core/constants';
 import { createRandomSeed } from '../core/rng';
-import type { HazardLevel, TowerSnapshot } from '../core/types';
+import type { HazardLevel, PlatformType, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
 import {
   encodeCompactSnapshot,
@@ -107,7 +107,8 @@ export class MultiplayerManager {
     raceTargetMeters: number,
     hazardLevel: HazardLevel = 'normal',
     rotateModes = true,
-    targetTrophies = DEFAULT_TARGET_TROPHIES
+    targetTrophies = DEFAULT_TARGET_TROPHIES,
+    platformType: PlatformType = 'normal'
   ): Promise<boolean> {
     try {
       const user = await ensureSignedIn();
@@ -137,6 +138,7 @@ export class MultiplayerManager {
         mode: rotateModes ? ROTATION_SCHEDULE[0].mode : mode,
         raceTargetMeters: rotateModes ? ROTATION_SCHEDULE[0].raceTargetMeters : raceTargetMeters,
         hazardLevel,
+        platformType,
         rotateModes,
         targetTrophies,
         seed: createRandomSeed(),
@@ -212,7 +214,8 @@ export class MultiplayerManager {
     raceTargetMeters: number,
     hazardLevel?: HazardLevel,
     rotateModes?: boolean,
-    targetTrophies?: number
+    targetTrophies?: number,
+    platformType?: PlatformType
   ): Promise<void> {
     if (!this.isHost() || !this.currentCode) return;
     if (this.currentRoom?.status !== 'waiting') return;
@@ -224,6 +227,7 @@ export class MultiplayerManager {
       if (hazardLevel !== undefined) payload.hazardLevel = hazardLevel;
       if (rotateModes !== undefined) payload.rotateModes = rotateModes;
       if (targetTrophies !== undefined) payload.targetTrophies = targetTrophies;
+      if (platformType !== undefined) payload.platformType = platformType;
       await update(ref(db, `rooms/${this.currentCode}`), payload);
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '更新房間模式失敗'));

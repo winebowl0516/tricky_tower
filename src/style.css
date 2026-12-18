@@ -385,7 +385,9 @@ body,
 
 .race-pill.active,
 .hazard-pill.active,
+.platform-pill.active,
 .mp-hazard-pill.active,
+.mp-platform-pill.active,
 .mp-trophy-pill.active,
 .lb-hazard-pill.active {
   border-color: rgba(250, 204, 21, 0.85);
@@ -394,7 +396,9 @@ body,
 }
 
 .hazard-pill,
+.platform-pill,
 .mp-hazard-pill,
+.mp-platform-pill,
 .mp-trophy-pill,
 .lb-hazard-pill {
   padding: 5px 10px;
@@ -406,6 +410,22 @@ body,
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.platform-pill,
+.mp-platform-pill {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.platform-pills {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.mp-race-pills.platform-pills {
+  justify-content: center;
 }
 
 .lb-hazard-pills {

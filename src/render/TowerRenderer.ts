@@ -4,11 +4,11 @@ import {
   PIECE_PALETTES,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
-  PLATFORM_HEIGHT,
+  PLATFORM_SHAPES,
   PLATFORM_WIDTH,
 } from '../core/constants';
 import { getPieceLocalBounds, PIECE_CELLS } from '../core/pieces';
-import type { PieceKind, TowerSnapshot } from '../core/types';
+import type { PieceKind, PlatformType, TowerSnapshot } from '../core/types';
 
 interface Particle {
   x: number;
@@ -219,8 +219,13 @@ export class TowerRenderer {
     // 4. 低處柔和海面
     this.drawOcean(ctx);
 
-    // 5. 城堡石造底座
-    this.drawPlatform(ctx, options.showGuides && !isCompact, snapshot.towerCenterOfMassX);
+    // 5. 城堡石造底座（依 platformType 繪製 1~2 塊）
+    this.drawPlatform(
+      ctx,
+      snapshot.platformType,
+      options.showGuides && !isCompact,
+      snapshot.towerCenterOfMassX
+    );
 
     // 6. 最高紀錄、目前有效高度線、競速終點線與益智雷射死亡線
     if (!isCompact) {
@@ -487,78 +492,110 @@ export class TowerRenderer {
 
   private drawPlatform(
     ctx: CanvasRenderingContext2D,
+    platformType: PlatformType,
     showGuides: boolean,
     centerOfMassX: number | null
   ): void {
+    const segments = PLATFORM_SHAPES[platformType] ?? PLATFORM_SHAPES.normal;
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+
     ctx.save();
 
-    // 下方石柱基座（延伸至海中）
-    const pillarWidth = PLATFORM_WIDTH - 32;
-    const pillarGrad = ctx.createLinearGradient(-pillarWidth / 2, 0, pillarWidth / 2, 0);
-    pillarGrad.addColorStop(0, '#475569');
-    pillarGrad.addColorStop(0.25, '#64748b');
-    pillarGrad.addColorStop(0.75, '#475569');
-    pillarGrad.addColorStop(1, '#334155');
-    ctx.fillStyle = pillarGrad;
-    ctx.fillRect(-pillarWidth / 2, PLATFORM_HEIGHT - 6, pillarWidth, 320);
+    // 1. 先繪製每個區塊下方延伸至海中的石柱（雙島會有兩根獨立石柱）
+    for (const seg of segments) {
+      const left = seg.cx - seg.w / 2;
+      const right = seg.cx + seg.w / 2;
+      if (left < minLeft) minLeft = left;
+      if (right > maxRight) maxRight = right;
 
-    // 城堡主平台
-    const platGrad = ctx.createLinearGradient(0, 0, 0, PLATFORM_HEIGHT);
-    platGrad.addColorStop(0, '#94a3b8');
-    platGrad.addColorStop(0.2, '#64748b');
-    platGrad.addColorStop(1, '#334155');
-    ctx.fillStyle = platGrad;
-    roundRect(ctx, -PLATFORM_HALF_WIDTH, 0, PLATFORM_WIDTH, PLATFORM_HEIGHT, 6);
-    ctx.fill();
-
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // 頂部高亮石緣
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(-PLATFORM_HALF_WIDTH + 3, 2, PLATFORM_WIDTH - 6, 8);
-
-    // 裝飾性磚塊接縫
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-PLATFORM_HALF_WIDTH + 2, 28);
-    ctx.lineTo(PLATFORM_HALF_WIDTH - 2, 28);
-    ctx.moveTo(-PLATFORM_HALF_WIDTH + 2, 52);
-    ctx.lineTo(PLATFORM_HALF_WIDTH - 2, 52);
-    for (let x = -PLATFORM_HALF_WIDTH + BLOCK_SIZE; x < PLATFORM_HALF_WIDTH; x += BLOCK_SIZE) {
-      ctx.moveTo(x, 10);
-      ctx.lineTo(x, 28);
-      ctx.moveTo(x, 52);
-      ctx.lineTo(x, PLATFORM_HEIGHT - 2);
+      const pillarWidth = Math.max(32, seg.w - 28);
+      const pillarLeft = seg.cx - pillarWidth / 2;
+      const pillarTop = seg.topY + seg.h - 6;
+      const pillarGrad = ctx.createLinearGradient(pillarLeft, 0, pillarLeft + pillarWidth, 0);
+      pillarGrad.addColorStop(0, '#475569');
+      pillarGrad.addColorStop(0.25, '#64748b');
+      pillarGrad.addColorStop(0.75, '#475569');
+      pillarGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = pillarGrad;
+      ctx.fillRect(pillarLeft, pillarTop, pillarWidth, 340);
     }
-    for (let x = -PLATFORM_HALF_WIDTH + HALF_BLOCK; x < PLATFORM_HALF_WIDTH; x += BLOCK_SIZE) {
-      ctx.moveTo(x, 28);
-      ctx.lineTo(x, 52);
+
+    // 2. 繪製每個城堡主平台區塊、高亮頂緣、磚塊接縫與半格刻度
+    for (const seg of segments) {
+      const left = seg.cx - seg.w / 2;
+      const top = seg.topY;
+      const platGrad = ctx.createLinearGradient(0, top, 0, top + seg.h);
+      platGrad.addColorStop(0, '#94a3b8');
+      platGrad.addColorStop(0.2, '#64748b');
+      platGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = platGrad;
+      roundRect(ctx, left, top, seg.w, seg.h, 6);
+      ctx.fill();
+
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // 頂部高亮石緣
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(left + 3, top + 2, seg.w - 6, 8);
+
+      // 裝飾性磚塊接縫
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const row1 = top + 28;
+      const row2 = top + 52;
+      if (row1 < top + seg.h - 8) {
+        ctx.moveTo(left + 2, row1);
+        ctx.lineTo(left + seg.w - 2, row1);
+      }
+      if (row2 < top + seg.h - 8) {
+        ctx.moveTo(left + 2, row2);
+        ctx.lineTo(left + seg.w - 2, row2);
+      }
+      for (let x = left + BLOCK_SIZE; x < left + seg.w - 2; x += BLOCK_SIZE) {
+        ctx.moveTo(x, top + 10);
+        ctx.lineTo(x, Math.min(row1, top + seg.h - 2));
+        if (row2 < top + seg.h - 4) {
+          ctx.moveTo(x, row2);
+          ctx.lineTo(x, top + seg.h - 2);
+        }
+      }
+      if (row2 < top + seg.h - 4) {
+        for (let x = left + HALF_BLOCK; x < left + seg.w - 2; x += BLOCK_SIZE) {
+          ctx.moveTo(x, row1);
+          ctx.lineTo(x, row2);
+        }
+      }
+      ctx.stroke();
+
+      // 頂部半格刻度點（方便精準對齊）
+      if (showGuides) {
+        const startX = Math.ceil(left / HALF_BLOCK) * HALF_BLOCK;
+        const endX = Math.floor((left + seg.w) / HALF_BLOCK) * HALF_BLOCK;
+        for (let x = startX; x <= endX + 0.01; x += HALF_BLOCK) {
+          const isWhole = Math.abs(Math.round(x / HALF_BLOCK) % 2) === 0;
+          ctx.fillStyle = isWhole ? '#0f172a' : 'rgba(15, 23, 42, 0.4)';
+          ctx.fillRect(x - (isWhole ? 1 : 0.75), top, isWhole ? 2 : 1.5, isWhole ? 7 : 4);
+        }
+      }
     }
-    ctx.stroke();
 
-    // 頂部半格刻度點（方便精準對齊）
-    if (showGuides) {
-      for (let x = -PLATFORM_HALF_WIDTH; x <= PLATFORM_HALF_WIDTH; x += HALF_BLOCK) {
-        const isWhole = Math.abs(x % BLOCK_SIZE) < 0.1;
-        ctx.fillStyle = isWhole ? '#0f172a' : 'rgba(15, 23, 42, 0.4)';
-        ctx.fillRect(x - (isWhole ? 1 : 0.75), 0, isWhole ? 2 : 1.5, isWhole ? 7 : 4);
-      }
-
-      // 整座塔的即時質心水平位置指標
-      if (centerOfMassX !== null) {
-        const clamped = Math.max(-PLATFORM_HALF_WIDTH + 8, Math.min(PLATFORM_HALF_WIDTH - 8, centerOfMassX));
-        const ratio = Math.abs(centerOfMassX) / PLATFORM_HALF_WIDTH;
-        ctx.fillStyle = ratio > 0.72 ? '#f43f5e' : ratio > 0.45 ? '#f59e0b' : '#22c55e';
-        ctx.beginPath();
-        ctx.moveTo(clamped, 12);
-        ctx.lineTo(clamped - 6, 22);
-        ctx.lineTo(clamped + 6, 22);
-        ctx.closePath();
-        ctx.fill();
-      }
+    // 3. 整座塔的即時質心水平位置指標
+    if (showGuides && centerOfMassX !== null && Number.isFinite(minLeft)) {
+      const halfSpan = Math.max(BLOCK_SIZE, (maxRight - minLeft) / 2);
+      const midX = (minLeft + maxRight) / 2;
+      const clamped = Math.max(minLeft + 8, Math.min(maxRight - 8, centerOfMassX));
+      const ratio = Math.abs(centerOfMassX - midX) / halfSpan;
+      ctx.fillStyle = ratio > 0.72 ? '#f43f5e' : ratio > 0.45 ? '#f59e0b' : '#22c55e';
+      ctx.beginPath();
+      ctx.moveTo(clamped, 14);
+      ctx.lineTo(clamped - 6, 24);
+      ctx.lineTo(clamped + 6, 24);
+      ctx.closePath();
+      ctx.fill();
     }
 
     ctx.restore();

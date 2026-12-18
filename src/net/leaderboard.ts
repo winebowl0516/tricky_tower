@@ -44,11 +44,12 @@ export function getBoardMeta(baseId: BaseBoardId): BoardMeta {
 
 /**
  * 組合 Firebase Realtime Database 中的榜單 key。
- * 無干擾（off）沿用原始 baseId，相容先前已寫入的紀錄；
- * 標準／狂暴則分別為 `${baseId}_normal` 與 `${baseId}_chaos`。
+ * 益智模式沒有自然災害，一律固定使用 `puzzle`。
+ * 其餘模式在無干擾（off）時沿用原始 baseId，標準／狂暴分別為 `${baseId}_normal` 與 `${baseId}_chaos`。
  */
 export function getBoardKey(baseId: BaseBoardId, hazardLevel: HazardLevel): string {
-  return hazardLevel === 'off' ? baseId : `${baseId}_${hazardLevel}`;
+  if (baseId === 'puzzle' || hazardLevel === 'off') return baseId;
+  return `${baseId}_${hazardLevel}`;
 }
 
 export type SubmitScoreResult =
