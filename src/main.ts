@@ -575,6 +575,18 @@ function handleCastDark(): void {
       return !s || s.st !== 2;
     });
     if (!hasOpponent) {
+      // 房裡只有自己 1 人練習時，直接把黑魔法套用在自己身上方便測試效果
+      if (players.length <= 1) {
+        const spell = engine.castDarkSpell();
+        if (!spell) return;
+        engine.receiveDarkSpell(spell);
+        sound.playDarkSpellHit();
+        renderer.triggerShake(4.5);
+        mp.publishSnapshot(engine.getSnapshot(1), true);
+        const meta = DARK_SPELL_META[spell];
+        showMagicBanner(`${meta.icon} [單人練習] 自己中了「${meta.name}」！`, 'dark');
+        return;
+      }
       showMagicBanner('🔮 目前沒有可攻擊的對手！', 'dark');
       return;
     }
@@ -593,8 +605,9 @@ function handleCastDark(): void {
   if (DEBUG_MAGIC) {
     const spell = engine.castDarkSpell();
     if (!spell) return;
-    sound.playDarkSpellCast();
     engine.receiveDarkSpell(spell);
+    sound.playDarkSpellHit();
+    renderer.triggerShake(4.5);
     const meta = DARK_SPELL_META[spell];
     showMagicBanner(`${meta.icon} [測試] 自己中了「${meta.name}」！`, 'dark');
   }
