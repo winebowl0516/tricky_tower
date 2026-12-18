@@ -90,6 +90,7 @@
           <span><kbd>↑</kbd><kbd>W</kbd> / <kbd>Z</kbd><kbd>Q</kbd> 旋轉</span>
           <span><kbd>↓</kbd><kbd>S</kbd> 加速</span>
           <span><kbd>Space</kbd> 急墜</span>
+          <span id="hint-magic" class="hidden"><kbd>E</kbd> 白魔 <kbd>C</kbd> 黑魔</span>
           <span><kbd>R</kbd> 重來</span>
         </div>
       </aside>
@@ -104,6 +105,33 @@
 
       <!-- 地圖干擾（天氣事件）預警橫幅 -->
       <div id="hazard-banner" class="hazard-banner hidden" aria-live="polite"></div>
+
+      <!-- 魔法施放／受擊提示橫幅 -->
+      <div id="magic-banner" class="magic-banner hidden" aria-live="polite"></div>
+
+      <!-- 黑白魔法 HUD（僅多人開啟魔法或測試模式時顯示） -->
+      <section id="magic-hud" class="magic-hud hidden" aria-label="黑白魔法狀態">
+        <div id="magic-curses" class="magic-curses hidden"></div>
+        <div class="magic-slots">
+          <button id="btn-cast-light" class="magic-slot magic-slot-light" type="button" title="施放白魔法 (E)">
+            <span class="magic-slot-key">E</span>
+            <span id="magic-light-icon" class="magic-slot-icon">✨</span>
+            <span class="magic-slot-text">
+              <strong id="magic-light-name">白魔法</strong>
+              <small id="magic-light-desc">等待充能</small>
+            </span>
+          </button>
+          <button id="btn-cast-dark" class="magic-slot magic-slot-dark" type="button" title="施放黑魔法 (C)">
+            <span class="magic-slot-key">C</span>
+            <span id="magic-dark-icon" class="magic-slot-icon">🔮</span>
+            <span class="magic-slot-text">
+              <strong id="magic-dark-name">黑魔法</strong>
+              <small id="magic-dark-desc">等待充能</small>
+            </span>
+          </button>
+        </div>
+        <div id="magic-status" class="magic-status">下一條充能線：4m</div>
+      </section>
 
       <!-- 練習／暫停／結算／聯機／排行榜覆蓋層 -->
       <div id="overlay" class="overlay">
@@ -224,6 +252,10 @@
                 <button class="mp-platform-pill" data-mp-platform="split" type="button">🌉 雙島</button>
                 <button class="mp-platform-pill" data-mp-platform="stepped" type="button">🪜 階梯</button>
               </div>
+              <div class="race-pills mp-race-pills" title="開啟後越過每 4m 能量線可施放白／黑魔法（益智模式停用黑魔法）">
+                <button class="mp-magic-pill active" data-mp-magic="on" type="button">🪄 魔法開啟</button>
+                <button class="mp-magic-pill" data-mp-magic="off" type="button">🚫 魔法關閉</button>
+              </div>
             </div>
             <div id="mp-guest-config" class="mode-record hidden">模式：🏁 競速 15m</div>
 
@@ -304,15 +336,21 @@
 
       <!-- 行動裝置觸控操作列（窄螢幕自動顯示） -->
       <nav class="touch-controls" aria-label="觸控操作">
-        <div class="touch-group">
-          <button class="touch-btn" data-action="left" type="button" aria-label="往左">◀</button>
-          <button class="touch-btn" data-action="down" type="button" aria-label="加速下降">▼</button>
-          <button class="touch-btn" data-action="right" type="button" aria-label="往右">▶</button>
+        <div class="touch-col">
+          <button id="touch-cast-light" class="touch-magic touch-magic-light hidden" data-action="castLight" type="button" aria-label="施放白魔法">✨</button>
+          <div class="touch-group">
+            <button class="touch-btn" data-action="left" type="button" aria-label="往左">◀</button>
+            <button class="touch-btn" data-action="down" type="button" aria-label="加速下降">▼</button>
+            <button class="touch-btn" data-action="right" type="button" aria-label="往右">▶</button>
+          </div>
         </div>
-        <div class="touch-group">
-          <button class="touch-btn" data-action="rotateCCW" type="button" aria-label="逆時針旋轉">↺</button>
-          <button class="touch-btn" data-action="rotateCW" type="button" aria-label="順時針旋轉">↻</button>
-          <button class="touch-btn touch-drop" data-action="hardDrop" type="button" aria-label="急墜">⤓</button>
+        <div class="touch-col touch-col-right">
+          <button id="touch-cast-dark" class="touch-magic touch-magic-dark hidden" data-action="castDark" type="button" aria-label="施放黑魔法">🔮</button>
+          <div class="touch-group">
+            <button class="touch-btn" data-action="rotateCCW" type="button" aria-label="逆時針旋轉">↺</button>
+            <button class="touch-btn" data-action="rotateCW" type="button" aria-label="順時針旋轉">↻</button>
+            <button class="touch-btn touch-drop" data-action="hardDrop" type="button" aria-label="急墜">⤓</button>
+          </div>
         </div>
       </nav>
     </div>

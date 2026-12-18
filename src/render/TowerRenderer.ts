@@ -1,6 +1,8 @@
 import {
   BLOCK_SIZE,
   HALF_BLOCK,
+  MAGIC,
+  MODIFIER_PALETTES,
   PIECE_PALETTES,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
@@ -8,7 +10,14 @@ import {
   PLATFORM_WIDTH,
 } from '../core/constants';
 import { getPieceLocalBounds, PIECE_CELLS } from '../core/pieces';
-import type { PieceKind, PlatformType, TowerSnapshot } from '../core/types';
+import type {
+  FloatingIslandSnapshot,
+  PieceKind,
+  PieceModifier,
+  PlatformType,
+  TowerSnapshot,
+  VineLinkSnapshot,
+} from '../core/types';
 
 interface Particle {
   x: number;
@@ -155,6 +164,25 @@ export class TowerRenderer {
     }
   }
 
+  /** 魔法施放／粉碎方塊時的放射狀光點粒子 */
+  emitMagicBurst(x: number, y: number, color = 'rgba(253, 224, 71, 0.95)', count = 20): void {
+    const actual = this.lowFx ? Math.max(6, Math.floor(count / 3)) : count;
+    for (let i = 0; i < actual; i++) {
+      const angle = (Math.PI * 2 * i) / actual + Math.random() * 0.35;
+      const speed = 60 + Math.random() * 150;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 24,
+        y: y + (Math.random() - 0.5) * 24,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 20,
+        size: 3 + Math.random() * 4.5,
+        life: 0,
+        maxLife: 0.42 + Math.random() * 0.32,
+        color,
+      });
+    }
+  }
+
   render(snapshot: TowerSnapshot, dt: number, options: RenderOptions): void {
     this.elapsed += dt;
     this.updateEffects(dt);
@@ -227,9 +255,17 @@ export class TowerRenderer {
       snapshot.towerCenterOfMassX
     );
 
-    // 6. 最高紀錄、目前有效高度線、競速終點線與益智雷射死亡線
+    // 5.5 白魔法生成的浮島
+    if (snapshot.magic.islands.length > 0) {
+      this.drawFloatingIslands(ctx, snapshot.magic.islands, effectiveLowFx);
+    }
+
+    // 6. 最高紀錄、目前有效高度線、魔法能量線、競速終點線與益智雷射死亡線
     if (!isCompact) {
       this.drawHeightLines(ctx, snapshot);
+      if (snapshot.magic.enabled && snapshot.mode !== 'puzzle') {
+        this.drawMagicHeightLines(ctx, snapshot);
+      }
     }
     if (snapshot.mode === 'race') {
       this.drawRaceFinishLine(ctx, snapshot);
@@ -240,13 +276,34 @@ export class TowerRenderer {
     const isHolding = snapshot.mode === 'race' && snapshot.raceHoldSeconds > 0;
 
     // 7. 空中方塊的落點輔助線（競速達標鎖定等待時隱藏）
+    const ghostAlpha =
+      snapshot.active?.ghost && !isHolding
+        ? 0.08 + 0.87 * (0.5 + 0.5 * Math.sin((this.elapsed / MAGIC.ghostPeriodSec) * Math.PI * 2))
+        : 1;
     if (options.showGuides && !isCompact && !isHolding && snapshot.active) {
-      this.drawActiveGuides(ctx, snapshot.active);
+      this.drawActiveGuides(ctx, snapshot.active, ghostAlpha);
     }
 
     // 8. 已堆疊的物理方塊
     for (const piece of snapshot.stacked) {
-      this.drawTetromino(ctx, piece.kind, piece.x, piece.y, piece.angle, 1, !piece.stable, false, effectiveLowFx);
+      this.drawTetromino(
+        ctx,
+        piece.kind,
+        piece.x,
+        piece.y,
+        piece.angle,
+        1,
+        !piece.stable,
+        false,
+        effectiveLowFx,
+        piece.modifier ?? null,
+        piece.scale ?? 1
+      );
+    }
+
+    // 8.5 白魔法「藤蔓」約束連線
+    if (snapshot.magic.vines.length > 0) {
+      this.drawVineLinks(ctx, snapshot.magic.vines, isCompact);
     }
 
     // 9. 正在空中操控的方塊（競速達標鎖定等待時淡化凍結提示不可操作）
@@ -257,10 +314,14 @@ export class TowerRenderer {
         snapshot.active.x,
         snapshot.active.y,
         snapshot.active.angle,
-        isHolding ? 0.35 : 0.96,
+        isHolding ? 0.35 : 0.96 * ghostAlpha,
         false,
         !isHolding,
-        effectiveLowFx
+        effectiveLowFx,
+        snapshot.active.modifier ?? null,
+        snapshot.active.scale ?? 1,
+        Boolean(snapshot.active.rotationLocked),
+        Boolean(snapshot.active.dizzy)
       );
     }
 
@@ -793,10 +854,11 @@ export class TowerRenderer {
 
   private drawActiveGuides(
     ctx: CanvasRenderingContext2D,
-    active: NonNullable<TowerSnapshot['active']>
+    active: NonNullable<TowerSnapshot['active']>,
+    ghostAlpha = 1
   ): void {
     const exactAngle = active.rotationSteps * (Math.PI / 2);
-    const bounds = getPieceLocalBounds(active.kind, exactAngle);
+    const bounds = getPieceLocalBounds(active.kind, exactAngle, active.scale ?? 1);
     // 光柱跟著實際插值位置 active.x 滑順移動，避免視覺上與方塊分離
     const leftX = active.x + bounds.minX;
     const rightX = active.x + bounds.maxX;
@@ -804,6 +866,7 @@ export class TowerRenderer {
     const endY = active.projectedLandingY !== null ? active.projectedLandingY : Math.max(active.y + 420, 40);
 
     ctx.save();
+    ctx.globalAlpha = Math.max(0.15, ghostAlpha);
 
     // 淡色光柱區域（進入接觸滑步緩衝期時微微轉暖黃，提示還來得及橫向塞入或微調）
     const beamGrad = ctx.createLinearGradient(0, startY, 0, endY);
@@ -835,10 +898,15 @@ export class TowerRenderer {
     alpha: number,
     isMoving: boolean,
     isActive = false,
-    lowFx = false
+    lowFx = false,
+    modifier: PieceModifier | null = null,
+    scale = 1,
+    rotationLocked = false,
+    dizzy = false
   ): void {
-    const palette = PIECE_PALETTES[kind];
+    const palette = modifier ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind];
     const cells = PIECE_CELLS[kind];
+    const cellSize = BLOCK_SIZE * scale;
 
     ctx.save();
     ctx.translate(x, y);
@@ -847,15 +915,230 @@ export class TowerRenderer {
 
     // 輕微投影增加立體層次（省效能模式關閉 shadowBlur 大幅降低 GPU 負擔）
     if (!lowFx) {
-      ctx.shadowColor = isActive ? 'rgba(255, 255, 255, 0.35)' : 'rgba(15, 23, 42, 0.25)';
+      if (modifier === 'vine') {
+        ctx.shadowColor = 'rgba(74, 222, 128, 0.5)';
+      } else if (modifier === 'ice') {
+        ctx.shadowColor = 'rgba(125, 211, 252, 0.55)';
+      } else if (modifier === 'bouncy') {
+        ctx.shadowColor = 'rgba(244, 114, 182, 0.5)';
+      } else if (scale > 1.5 || dizzy) {
+        ctx.shadowColor = 'rgba(192, 132, 252, 0.55)';
+      } else {
+        ctx.shadowColor = isActive ? 'rgba(255, 255, 255, 0.35)' : 'rgba(15, 23, 42, 0.25)';
+      }
       ctx.shadowBlur = isActive ? 14 : 6;
       ctx.shadowOffsetY = isActive ? 0 : 3;
     }
 
     for (const cell of cells) {
-      drawStyledCell(ctx, cell.x * BLOCK_SIZE, cell.y * BLOCK_SIZE, BLOCK_SIZE, palette, isMoving);
+      const cx = cell.x * cellSize;
+      const cy = cell.y * cellSize;
+      drawStyledCell(ctx, cx, cy, cellSize, palette, isMoving);
+
+      // 特殊詞綴細節點綴
+      if (modifier === 'ice') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = Math.max(1.5, cellSize * 0.05);
+        ctx.beginPath();
+        ctx.moveTo(cx - cellSize * 0.26, cy + cellSize * 0.22);
+        ctx.lineTo(cx + cellSize * 0.18, cy - cellSize * 0.26);
+        ctx.stroke();
+        ctx.restore();
+      } else if (modifier === 'bouncy') {
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath();
+        ctx.arc(cx - cellSize * 0.18, cy - cellSize * 0.18, cellSize * 0.11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (modifier === 'rock') {
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+        const r = cellSize * 0.06;
+        const off = cellSize * 0.26;
+        ctx.beginPath();
+        ctx.arc(cx - off, cy - off, r, 0, Math.PI * 2);
+        ctx.arc(cx + off, cy + off, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
+    // 巨型化暗紫描邊警示
+    if (scale > 1.5 && isActive) {
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.75)';
+      ctx.lineWidth = 3;
+      for (const cell of cells) {
+        roundRect(
+          ctx,
+          cell.x * cellSize - cellSize / 2 + 2,
+          cell.y * cellSize - cellSize / 2 + 2,
+          cellSize - 4,
+          cellSize - 4,
+          6
+        );
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+
+    // 鎖定旋轉 / 隨機亂轉狀態小徽章（不跟著方塊旋轉，保持正向易讀）
+    if (isActive && (rotationLocked || dizzy)) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.45, alpha);
+      ctx.font = `700 ${Math.round(16 * Math.min(1.4, scale))}px "Fredoka", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = rotationLocked && dizzy ? '🔒🌀' : rotationLocked ? '🔒' : '🌀';
+      ctx.fillText(label, x, y);
+      ctx.restore();
+    }
+  }
+
+  /** 繪製白魔法「浮島」靜態魔法石台 */
+  private drawFloatingIslands(
+    ctx: CanvasRenderingContext2D,
+    islands: FloatingIslandSnapshot[],
+    lowFx: boolean
+  ): void {
+    for (const isl of islands) {
+      const left = isl.cx - isl.w / 2;
+      const top = isl.topY;
+      ctx.save();
+
+      // 底部魔法漂浮微光
+      if (!lowFx) {
+        const glow = ctx.createRadialGradient(
+          isl.cx,
+          top + isl.h + 4,
+          4,
+          isl.cx,
+          top + isl.h + 8,
+          isl.w * 0.55
+        );
+        glow.addColorStop(0, 'rgba(167, 243, 208, 0.55)');
+        glow.addColorStop(1, 'rgba(167, 243, 208, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(left - 20, top + isl.h - 4, isl.w + 40, 32);
+      }
+
+      // 石台本體
+      const grad = ctx.createLinearGradient(0, top, 0, top + isl.h);
+      grad.addColorStop(0, '#64748b');
+      grad.addColorStop(1, '#334155');
+      ctx.fillStyle = grad;
+      roundRect(ctx, left, top, isl.w, isl.h, 8);
+      ctx.fill();
+
+      // 頂部翠綠青苔草皮
+      ctx.fillStyle = '#4ade80';
+      roundRect(ctx, left + 1, top, isl.w - 2, Math.max(6, isl.h * 0.34), 6);
+      ctx.fill();
+
+      // 外框線
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      roundRect(ctx, left, top, isl.w, isl.h, 8);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  /** 繪製高度能量線（下一條未觸發者發光提示，已觸發者淡化） */
+  private drawMagicHeightLines(ctx: CanvasRenderingContext2D, snapshot: TowerSnapshot): void {
+    const { nextLineMeters, triggeredLines } = snapshot.magic;
+    const halfW = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.2;
+
+    // 已觸發的能量線（微淡虛線）
+    ctx.save();
+    ctx.setLineDash([4, 8]);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.16)';
+    for (const m of triggeredLines) {
+      const y = -m * PIXELS_PER_METER;
+      ctx.beginPath();
+      ctx.moveTo(-halfW, y);
+      ctx.lineTo(halfW, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 下一條待觸發的能量線
+    if (nextLineMeters === null) return;
+    const y = -nextLineMeters * PIXELS_PER_METER;
+    const pulse = 0.55 + 0.35 * Math.sin(this.elapsed * 3.8);
+
+    ctx.save();
+    const grad = ctx.createLinearGradient(-halfW, y, halfW, y);
+    grad.addColorStop(0, `rgba(250, 204, 21, ${0.15 * pulse})`);
+    grad.addColorStop(0.5, `rgba(253, 224, 71, ${0.95 * pulse})`);
+    grad.addColorStop(1, `rgba(192, 132, 252, ${0.45 * pulse})`);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.moveTo(-halfW, y);
+    ctx.lineTo(halfW, y);
+    ctx.stroke();
+
+    // 右側標籤
+    ctx.setLineDash([]);
+    ctx.font = '700 12px "Fredoka", "Noto Sans TC", sans-serif';
+    ctx.fillStyle = `rgba(254, 240, 138, ${0.95 * pulse})`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`🪄 ${nextLineMeters}m 充能`, halfW - 4, y - 4);
+    ctx.restore();
+  }
+
+  /** 繪製白魔法「藤蔓」約束連線與小葉片 */
+  private drawVineLinks(
+    ctx: CanvasRenderingContext2D,
+    vines: VineLinkSnapshot[],
+    isCompact: boolean
+  ): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const v of vines) {
+      const mx = (v.x1 + v.x2) / 2;
+      const my = (v.y1 + v.y2) / 2;
+      const dx = v.x2 - v.x1;
+      const dy = v.y2 - v.y1;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const bend = Math.min(10, len * 0.12);
+
+      // 深綠描邊
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = isCompact ? 3.5 : 5;
+      ctx.beginPath();
+      ctx.moveTo(v.x1, v.y1);
+      ctx.quadraticCurveTo(mx + nx * bend, my + ny * bend, v.x2, v.y2);
+      ctx.stroke();
+
+      // 翠綠藤蔓本體
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = isCompact ? 1.8 : 2.6;
+      ctx.beginPath();
+      ctx.moveTo(v.x1, v.y1);
+      ctx.quadraticCurveTo(mx + nx * bend, my + ny * bend, v.x2, v.y2);
+      ctx.stroke();
+
+      // 中點小葉片
+      if (!isCompact) {
+        const lx = mx + nx * bend * 0.6;
+        const ly = my + ny * bend * 0.6;
+        ctx.fillStyle = '#86efac';
+        ctx.beginPath();
+        ctx.ellipse(lx + nx * 4, ly + ny * 4, 4.2, 2.2, Math.atan2(dy, dx) + 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 

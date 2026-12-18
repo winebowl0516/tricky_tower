@@ -1,7 +1,9 @@
 import {
   get,
+  onChildAdded,
   onDisconnect,
   onValue,
+  push,
   ref,
   remove,
   set,
@@ -10,13 +12,14 @@ import {
 } from 'firebase/database';
 import { RULES } from '../core/constants';
 import { createRandomSeed } from '../core/rng';
-import type { HazardLevel, PlatformType, TowerSnapshot } from '../core/types';
+import type { DarkSpellKind, HazardLevel, PlatformType, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
 import {
   encodeCompactSnapshot,
   type MultiplayerMode,
   type RoomData,
   type RoomPlayer,
+  type SpellEvent,
 } from './types';
 
 const MAX_PLAYERS = 4;
@@ -34,6 +37,7 @@ const ROTATION_SCHEDULE: readonly { mode: MultiplayerMode; raceTargetMeters: num
 
 export interface MultiplayerCallbacks {
   onRoomUpdate: (room: RoomData | null) => void;
+  onSpellReceived?: (event: SpellEvent) => void;
   onError: (message: string) => void;
 }
 
@@ -57,6 +61,8 @@ export class MultiplayerManager {
   private currentCode: string | null = null;
   private currentRoom: RoomData | null = null;
   private roomUnsub: Unsubscribe | null = null;
+  private spellsUnsub: Unsubscribe | null = null;
+  private seenSpellIds = new Set<string>();
   private serverTimeOffset = 0;
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
@@ -108,7 +114,8 @@ export class MultiplayerManager {
     hazardLevel: HazardLevel = 'normal',
     rotateModes = true,
     targetTrophies = DEFAULT_TARGET_TROPHIES,
-    platformType: PlatformType = 'normal'
+    platformType: PlatformType = 'normal',
+    magicEnabled = true
   ): Promise<boolean> {
     try {
       const user = await ensureSignedIn();
@@ -139,6 +146,7 @@ export class MultiplayerManager {
         raceTargetMeters: rotateModes ? ROTATION_SCHEDULE[0].raceTargetMeters : raceTargetMeters,
         hazardLevel,
         platformType,
+        magicEnabled,
         rotateModes,
         targetTrophies,
         seed: createRandomSeed(),
@@ -215,7 +223,8 @@ export class MultiplayerManager {
     hazardLevel?: HazardLevel,
     rotateModes?: boolean,
     targetTrophies?: number,
-    platformType?: PlatformType
+    platformType?: PlatformType,
+    magicEnabled?: boolean
   ): Promise<void> {
     if (!this.isHost() || !this.currentCode) return;
     if (this.currentRoom?.status !== 'waiting') return;
@@ -228,6 +237,7 @@ export class MultiplayerManager {
       if (rotateModes !== undefined) payload.rotateModes = rotateModes;
       if (targetTrophies !== undefined) payload.targetTrophies = targetTrophies;
       if (platformType !== undefined) payload.platformType = platformType;
+      if (magicEnabled !== undefined) payload.magicEnabled = magicEnabled;
       await update(ref(db, `rooms/${this.currentCode}`), payload);
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '更新房間模式失敗'));
@@ -279,6 +289,7 @@ export class MultiplayerManager {
         championId: isFresh ? null : room.championId ?? null,
         championName: isFresh ? null : room.championName ?? null,
         snapshots: null,
+        spells: null,
       });
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '開始對戰失敗'));
@@ -307,6 +318,7 @@ export class MultiplayerManager {
         championId: null,
         championName: null,
         snapshots: null,
+        spells: null,
       });
     } catch (err) {
       this.callbacks.onError(this.formatError(err, '返回房間失敗'));
@@ -336,6 +348,52 @@ export class MultiplayerManager {
     });
   }
 
+  /** 朝目前領先（且尚未淘汰）的對手施放黑魔法；無有效對手時回傳 null */
+  sendDarkSpell(spell: DarkSpellKind): { targetUid: string; targetName: string } | null {
+    if (!this.currentCode || !this.uid || !this.currentRoom) return null;
+    const room = this.currentRoom;
+    if (room.status !== 'playing' || room.mode === 'puzzle') return null;
+    if (room.magicEnabled === false) return null;
+
+    const players = room.players ? Object.values(room.players) : [];
+    const snaps = room.snapshots || {};
+    const opponents = players.filter((p) => {
+      if (p.uid === this.uid) return false;
+      const s = snaps[p.uid];
+      return !s || s.st !== 2;
+    });
+    if (opponents.length === 0) return null;
+
+    opponents.sort((a, b) => {
+      const sa = snaps[a.uid];
+      const sb = snaps[b.uid];
+      if (room.mode === 'race') {
+        const ra = sa?.rh ?? 0;
+        const rb = sb?.rh ?? 0;
+        if (ra !== rb) return rb - ra;
+      }
+      const ha = sa?.h ?? 0;
+      const hb = sb?.h ?? 0;
+      if (ha !== hb) return hb - ha;
+      return (sb?.l ?? 0) - (sa?.l ?? 0);
+    });
+
+    const target = opponents[0];
+    const event: SpellEvent = {
+      from: this.uid,
+      fromName: this.nickname,
+      to: target.uid,
+      spell,
+      roundId: room.roundId || 0,
+      t: this.getServerNow(),
+    };
+    const spellRef = push(ref(db, `rooms/${this.currentCode}/spells`));
+    void set(spellRef, event).catch(() => {
+      // 忽略單次網路抖動錯誤
+    });
+    return { targetUid: target.uid, targetName: target.name };
+  }
+
   /** 宣告自己獲勝（安全規則會確保只有第一位寫入者生效） */
   async claimVictory(): Promise<void> {
     if (!this.currentCode || !this.uid || !this.currentRoom) return;
@@ -357,6 +415,11 @@ export class MultiplayerManager {
       this.roomUnsub();
       this.roomUnsub = null;
     }
+    if (this.spellsUnsub) {
+      this.spellsUnsub();
+      this.spellsUnsub = null;
+    }
+    this.seenSpellIds.clear();
     this.currentCode = null;
     this.currentRoom = null;
     this.lastPublishAt = 0;
@@ -401,6 +464,11 @@ export class MultiplayerManager {
             this.roomUnsub();
             this.roomUnsub = null;
           }
+          if (this.spellsUnsub) {
+            this.spellsUnsub();
+            this.spellsUnsub = null;
+          }
+          this.seenSpellIds.clear();
           this.callbacks.onRoomUpdate(null);
           return;
         }
@@ -413,6 +481,21 @@ export class MultiplayerManager {
         this.callbacks.onError(this.formatError(err, '房間連線中斷'));
       }
     );
+
+    // 監聽房內黑魔法攻擊事件流
+    const spellsRef = ref(db, `rooms/${code}/spells`);
+    this.seenSpellIds.clear();
+    this.spellsUnsub = onChildAdded(spellsRef, (snap) => {
+      const id = snap.key;
+      if (!id || this.seenSpellIds.has(id)) return;
+      this.seenSpellIds.add(id);
+      const event = snap.val() as SpellEvent | null;
+      if (!event || !this.uid || !this.currentRoom) return;
+      if (event.to !== this.uid) return;
+      if (this.currentRoom.status !== 'playing') return;
+      if (event.roundId !== (this.currentRoom.roundId || 0)) return;
+      this.callbacks.onSpellReceived?.(event);
+    });
   }
 
   /** 房主負責：1) 判定生存／益智回合結束 2) 在回合結束後頒發錦標賽獎盃（3 / 2 / 1 / 0）與總冠軍 */

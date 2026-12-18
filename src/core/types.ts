@@ -25,6 +25,66 @@ export interface PlatformSegment {
 /** 地圖干擾事件類型 */
 export type HazardKind = 'wind' | 'lightning' | 'fog';
 
+/** 白魔法類型（輔助／防禦／自救） */
+export type LightSpellKind = 'vine' | 'rock' | 'island' | 'destroy' | 'heal';
+
+/** 黑魔法類型（干擾對手） */
+export type DarkSpellKind = 'giant' | 'noRotate' | 'ice' | 'dizzy' | 'ghost' | 'bouncy';
+
+/** 留存在方塊上的魔法物理／外觀詞綴 */
+export type PieceModifier = 'vine' | 'rock' | 'ice' | 'bouncy';
+
+/** 藤蔓約束連線快照（世界座標，供渲染器繪製） */
+export interface VineLinkSnapshot {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** 白魔法「浮島」生成的靜態魔法平台快照 */
+export interface FloatingIslandSnapshot {
+  id: number;
+  cx: number;
+  topY: number;
+  w: number;
+  h: number;
+}
+
+/** 魔法系統即時狀態快照 */
+export interface MagicSnapshot {
+  enabled: boolean;
+  /** 是否允許使用黑魔法（益智模式停用） */
+  darkEnabled: boolean;
+  /** 是否已充能完畢（可施放白／黑二選一） */
+  ready: boolean;
+  /** 目前抽到的待命白魔法 */
+  lightSpell: LightSpellKind | null;
+  /** 目前抽到的待命黑魔法 */
+  darkSpell: DarkSpellKind | null;
+  /** 下一條尚未越過的高度能量線（公尺）；益智模式為 null */
+  nextLineMeters: number | null;
+  /** 已觸發過的高度能量線列表（公尺） */
+  triggeredLines: number[];
+  /** 益智模式目前累積的安全放置進度（0 ~ puzzleBlocksRequired） */
+  puzzleCharge: number;
+  /** 益智模式每次充能所需方塊數 */
+  puzzleChargeRequired: number;
+  /** 剩餘待觸發的黑魔法負面效果次數（供 HUD 提示） */
+  pendingCurses: {
+    giant: number;
+    noRotate: number;
+    ice: number;
+    dizzy: number;
+    ghost: number;
+    bouncy: number;
+  };
+  /** 浮島清單 */
+  islands: FloatingIslandSnapshot[];
+  /** 藤蔓連線清單 */
+  vines: VineLinkSnapshot[];
+}
+
 /** 目前地圖干擾事件快照 */
 export interface HazardSnapshot {
   kind: HazardKind | null;
@@ -56,6 +116,8 @@ export interface GameConfig {
   hazardLevel: HazardLevel;
   /** 底座形狀 */
   platformType: PlatformType;
+  /** 是否啟用黑白魔法系統（僅多人對戰或 debug 測試開啟） */
+  magicEnabled?: boolean;
 }
 
 /** 相對於質心的方格座標（單位：格） */
@@ -76,6 +138,10 @@ export interface PieceSnapshot {
   angle: number;
   /** 是否已大致穩定（計入有效高度） */
   stable: boolean;
+  /** 魔法詞綴（藤蔓／岩石／寒冰／彈力） */
+  modifier?: PieceModifier | null;
+  /** 縮放倍率（預設 1，巨型化為 2） */
+  scale?: number;
 }
 
 /** 正在空中受玩家操控的方塊快照 */
@@ -92,6 +158,16 @@ export interface ActivePieceSnapshot {
   isGrounded: boolean;
   /** 預計最先碰到的下方 Y 座標（用於繪製落點輔助線，null 表示下方無阻擋） */
   projectedLandingY: number | null;
+  /** 魔法詞綴（藤蔓／岩石／寒冰／彈力） */
+  modifier?: PieceModifier | null;
+  /** 縮放倍率（預設 1，巨型化為 2） */
+  scale?: number;
+  /** 是否被黑魔法鎖定旋轉 */
+  rotationLocked?: boolean;
+  /** 是否處於隨機亂轉狀態 */
+  dizzy?: boolean;
+  /** 是否處於幽靈閃爍狀態 */
+  ghost?: boolean;
 }
 
 /** 整座塔的唯讀狀態快照（渲染器與未來 Firebase 同步皆使用此格式） */
@@ -123,6 +199,8 @@ export interface TowerSnapshot {
   platformType: PlatformType;
   /** 目前地圖干擾事件狀態 */
   hazard: HazardSnapshot;
+  /** 目前魔法系統狀態（未啟用時 enabled 為 false） */
+  magic: MagicSnapshot;
   stacked: PieceSnapshot[];
   active: ActivePieceSnapshot | null;
   nextKind: PieceKind;
@@ -152,4 +230,8 @@ export interface TowerEvents {
   onHoldTick?: (secondsLeft: number) => void;
   onRoundEnd?: (result: { status: 'won' | 'lost'; snapshot: TowerSnapshot }) => void;
   onHazardEvent?: (info: { kind: HazardKind; phase: 'warning' | 'active'; strikeX?: number }) => void;
+  onMagicReady?: (info: { light: LightSpellKind; dark: DarkSpellKind | null }) => void;
+  onLightSpellCast?: (info: { spell: LightSpellKind; x: number; y: number }) => void;
+  onDarkSpellReceived?: (info: { spell: DarkSpellKind }) => void;
+  onRotateBlocked?: () => void;
 }

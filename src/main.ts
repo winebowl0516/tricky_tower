@@ -1,6 +1,12 @@
 import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
-import { FIXED_DT, MAX_FRAME_DT, RULES } from './core/constants';
+import {
+  DARK_SPELL_META,
+  FIXED_DT,
+  LIGHT_SPELL_META,
+  MAX_FRAME_DT,
+  RULES,
+} from './core/constants';
 import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
 import type {
@@ -31,6 +37,7 @@ import {
   type MultiplayerMode,
   type RoomData,
   type RoomPlayer,
+  type SpellEvent,
 } from './net/types';
 import { TowerRenderer } from './render/TowerRenderer';
 
@@ -81,6 +88,21 @@ const countdownOverlay = getRequiredEl<HTMLElement>('countdown-overlay');
 const countdownText = getRequiredEl<HTMLElement>('countdown-text');
 const spectateBanner = getRequiredEl<HTMLElement>('spectate-banner');
 const hazardBanner = getRequiredEl<HTMLElement>('hazard-banner');
+const magicBanner = getRequiredEl<HTMLElement>('magic-banner');
+const magicHud = getRequiredEl<HTMLElement>('magic-hud');
+const magicCurses = getRequiredEl<HTMLElement>('magic-curses');
+const btnCastLight = getRequiredEl<HTMLButtonElement>('btn-cast-light');
+const btnCastDark = getRequiredEl<HTMLButtonElement>('btn-cast-dark');
+const magicLightIcon = getRequiredEl<HTMLElement>('magic-light-icon');
+const magicLightName = getRequiredEl<HTMLElement>('magic-light-name');
+const magicLightDesc = getRequiredEl<HTMLElement>('magic-light-desc');
+const magicDarkIcon = getRequiredEl<HTMLElement>('magic-dark-icon');
+const magicDarkName = getRequiredEl<HTMLElement>('magic-dark-name');
+const magicDarkDesc = getRequiredEl<HTMLElement>('magic-dark-desc');
+const magicStatus = getRequiredEl<HTMLElement>('magic-status');
+const hintMagic = getRequiredEl<HTMLElement>('hint-magic');
+const touchCastLight = getRequiredEl<HTMLButtonElement>('touch-cast-light');
+const touchCastDark = getRequiredEl<HTMLButtonElement>('touch-cast-dark');
 
 // HUD 元素
 const hudHeightLabel = getRequiredEl<HTMLElement>('hud-height-label');
@@ -190,6 +212,11 @@ const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp
 const mpTrophyPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-trophy-pill'));
 const mpHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-hazard-pill'));
 const mpPlatformPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-platform-pill'));
+const mpMagicPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-magic-pill'));
+
+/** 開發測試開關：網址帶 ?debugMagic=1 可於單人練習試玩魔法（按 B 立刻充能，黑魔打自己） */
+const DEBUG_MAGIC = new URLSearchParams(window.location.search).get('debugMagic') === '1';
+let magicBannerTimer: number | null = null;
 
 const sound = new SoundEngine();
 const renderer = new TowerRenderer(canvas);
@@ -217,6 +244,7 @@ let currentAuthUid: string | null = null;
 
 const mp = new MultiplayerManager({
   onRoomUpdate: (room) => handleRoomUpdate(room),
+  onSpellReceived: (event) => handleIncomingSpell(event),
   onError: (msg) => showMpError(msg),
 });
 
@@ -259,6 +287,27 @@ const engine = new TowerEngine(
         renderer.triggerShake(8.5);
       }
     },
+    onMagicReady: () => {
+      sound.playMagicReady();
+    },
+    onLightSpellCast: ({ spell, x, y }) => {
+      sound.playLightSpell();
+      const color =
+        spell === 'vine'
+          ? 'rgba(74, 222, 128, 0.95)'
+          : spell === 'island'
+            ? 'rgba(110, 231, 183, 0.95)'
+            : spell === 'heal'
+              ? 'rgba(251, 113, 133, 0.95)'
+              : 'rgba(253, 224, 71, 0.95)';
+      renderer.emitMagicBurst(x, y, color, spell === 'destroy' ? 28 : 20);
+      const meta = LIGHT_SPELL_META[spell];
+      showMagicBanner(`${meta.icon} 施放白魔法「${meta.name}」！`, 'light');
+    },
+    onRotateBlocked: () => {
+      sound.playRotateBlocked();
+      renderer.triggerShake(1.8);
+    },
   },
   {
     mode: selectedMode,
@@ -266,6 +315,7 @@ const engine = new TowerEngine(
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
     platformType: selectedPlatform,
+    magicEnabled: DEBUG_MAGIC,
   }
 );
 
@@ -274,6 +324,8 @@ const input = new InputManager({
   onRotate: (dir) => engine.rotate(dir),
   onSoftDropChange: (held) => engine.setSoftDrop(held),
   onHardDrop: () => engine.hardDrop(),
+  onCastLight: () => handleCastLight(),
+  onCastDark: () => handleCastDark(),
   onPause: () => handlePauseKey(),
   onRestart: () => {
     if (mp.isInRoom()) return; // 聯機中禁止單獨重開
@@ -477,6 +529,84 @@ function hideSpectateBanner(): void {
   spectateBanner.textContent = '';
   hazardBanner.classList.add('hidden');
   hazardBanner.textContent = '';
+  magicBanner.classList.add('hidden');
+  magicBanner.textContent = '';
+  if (magicBannerTimer !== null) {
+    window.clearTimeout(magicBannerTimer);
+    magicBannerTimer = null;
+  }
+}
+
+function showMagicBanner(text: string, variant: 'light' | 'dark'): void {
+  magicBanner.textContent = text;
+  magicBanner.className = `magic-banner is-${variant}`;
+  if (magicBannerTimer !== null) {
+    window.clearTimeout(magicBannerTimer);
+  }
+  magicBannerTimer = window.setTimeout(() => {
+    magicBanner.classList.add('hidden');
+    magicBannerTimer = null;
+  }, 2400);
+}
+
+function handleCastLight(): void {
+  if (screenState !== 'playing' || mpMenuOpenDuringMatch) return;
+  const cast = engine.castLightSpell();
+  if (cast && mp.isInRoom()) {
+    mp.publishSnapshot(engine.getSnapshot(1), true);
+  }
+}
+
+function handleCastDark(): void {
+  if (screenState !== 'playing' || mpMenuOpenDuringMatch) return;
+  const snap = engine.getSnapshot(1);
+  if (!snap.magic.enabled || !snap.magic.darkEnabled || !snap.magic.ready || !snap.magic.darkSpell) {
+    return;
+  }
+
+  // 多人模式：確認有可攻擊對手才消耗魔力
+  if (mp.isInRoom()) {
+    const room = mp.getCurrentRoom();
+    const myUid = mp.getUid();
+    const players = room?.players ? Object.values(room.players) : [];
+    const hasOpponent = players.some((p) => {
+      if (p.uid === myUid) return false;
+      const s = room?.snapshots?.[p.uid];
+      return !s || s.st !== 2;
+    });
+    if (!hasOpponent) {
+      showMagicBanner('🔮 目前沒有可攻擊的對手！', 'dark');
+      return;
+    }
+    const spell = engine.castDarkSpell();
+    if (!spell) return;
+    const sent = mp.sendDarkSpell(spell);
+    sound.playDarkSpellCast();
+    const meta = DARK_SPELL_META[spell];
+    if (sent) {
+      showMagicBanner(`${meta.icon} 已對「${sent.targetName}」施放「${meta.name}」！`, 'dark');
+    }
+    return;
+  }
+
+  // 單人 ?debugMagic=1 測試模式：黑魔法直接套用在自己身上方便試手感
+  if (DEBUG_MAGIC) {
+    const spell = engine.castDarkSpell();
+    if (!spell) return;
+    sound.playDarkSpellCast();
+    engine.receiveDarkSpell(spell);
+    const meta = DARK_SPELL_META[spell];
+    showMagicBanner(`${meta.icon} [測試] 自己中了「${meta.name}」！`, 'dark');
+  }
+}
+
+function handleIncomingSpell(event: SpellEvent): void {
+  if (screenState !== 'playing') return;
+  engine.receiveDarkSpell(event.spell);
+  sound.playDarkSpellHit();
+  renderer.triggerShake(4.5);
+  const meta = DARK_SPELL_META[event.spell];
+  showMagicBanner(`⚠️ 受到「${event.fromName}」的 ${meta.icon} ${meta.name}！`, 'dark');
 }
 
 function showMenu(): void {
@@ -495,6 +625,7 @@ function showMenu(): void {
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
     platformType: selectedPlatform,
+    magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
 
@@ -648,6 +779,7 @@ function showMpRoom(room: RoomData): void {
   const targetTrophies = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const roomHazard: HazardLevel = room.hazardLevel ?? 'normal';
   const roomPlatform: PlatformType = room.platformType ?? 'normal';
+  const roomMagic = room.magicEnabled !== false;
   const isPuzzleOnly = !isRotate && room.mode === 'puzzle';
   if (isHost) {
     mpModeTabs.forEach((tab) => {
@@ -669,13 +801,17 @@ function showMpRoom(room: RoomData): void {
     mpPlatformPills.forEach((pill) =>
       pill.classList.toggle('active', pill.dataset.mpPlatform === roomPlatform)
     );
+    mpMagicPills.forEach((pill) =>
+      pill.classList.toggle('active', (pill.dataset.mpMagic === 'on') === roomMagic)
+    );
     btnMpStart.classList.remove('hidden');
     const count = room.players ? Object.keys(room.players).length : 0;
     btnMpStart.textContent = count >= 2 ? `開始錦標賽（${count} 人）` : '1 人先開局練習';
   } else {
     const modeText = isRotate ? '🏆 三模式輪換' : getModeBadgeText(room.mode, room.raceTargetMeters);
     const hazText = isPuzzleOnly ? '' : ` · ${getHazardLabel(roomHazard)}`;
-    mpGuestConfig.textContent = `${modeText} · ${targetTrophies}🏆 · ${getPlatformLabel(roomPlatform)}${hazText}`;
+    const magicText = roomMagic ? ' · 🪄 魔法開' : ' · 🚫 無魔法';
+    mpGuestConfig.textContent = `${modeText} · ${targetTrophies}🏆 · ${getPlatformLabel(roomPlatform)}${hazText}${magicText}`;
   }
 
   btnMpLeave.classList.remove('hidden');
@@ -752,8 +888,8 @@ function getSubmittableScore(
   status: 'won' | 'lost',
   snap: TowerSnapshot
 ): { boardId: BaseBoardId; hazardLevel: HazardLevel; value: number } | null {
-  // 為維持排行榜公平性，僅標準底座計入全球排行榜
-  if (snap.platformType !== 'normal') return null;
+  // 為維持排行榜公平性，僅標準底座且未開啟魔法計入全球排行榜
+  if (snap.platformType !== 'normal' || snap.magic.enabled) return null;
 
   if (snap.mode === 'race' && status === 'won') {
     return {
@@ -1043,6 +1179,7 @@ function handleRoomUpdate(room: RoomData | null): void {
       maxLives: RULES.survivalLives,
       hazardLevel: room.hazardLevel ?? 'normal',
       platformType: room.platformType ?? 'normal',
+      magicEnabled: room.magicEnabled !== false,
     });
     // 開賽先推送一次初始快照
     mp.publishSnapshot(engine.getSnapshot(1), true);
@@ -1190,6 +1327,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
     platformType: selectedPlatform,
+    magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
   brokeRecordThisRound = false;
@@ -1309,6 +1447,86 @@ function syncHud(): void {
   } else {
     hazardBanner.classList.add('hidden');
   }
+
+  syncMagicHud(snap);
+}
+
+function syncMagicHud(snap: TowerSnapshot): void {
+  const m = snap.magic;
+  const visible = m.enabled && (screenState === 'playing' || screenState === 'mp-countdown');
+  magicHud.classList.toggle('hidden', !visible);
+  hintMagic.classList.toggle('hidden', !visible);
+  touchCastLight.classList.toggle('hidden', !visible);
+  touchCastDark.classList.toggle('hidden', !visible || !m.darkEnabled);
+
+  if (!visible) return;
+
+  btnCastDark.classList.toggle('hidden', !m.darkEnabled);
+
+  const canLight = m.ready && m.lightSpell !== null;
+  const canDark = m.ready && m.darkEnabled && m.darkSpell !== null;
+
+  btnCastLight.classList.toggle('is-ready', canLight);
+  btnCastLight.disabled = !canLight;
+  touchCastLight.classList.toggle('is-ready', canLight);
+
+  if (m.lightSpell) {
+    const meta = LIGHT_SPELL_META[m.lightSpell];
+    magicLightIcon.textContent = meta.icon;
+    magicLightName.textContent = meta.name;
+    magicLightDesc.textContent = meta.shortDesc;
+    touchCastLight.textContent = meta.icon;
+  } else {
+    magicLightIcon.textContent = '✨';
+    magicLightName.textContent = '白魔法';
+    magicLightDesc.textContent = '等待充能';
+    touchCastLight.textContent = '✨';
+  }
+
+  btnCastDark.classList.toggle('is-ready', canDark);
+  btnCastDark.disabled = !canDark;
+  touchCastDark.classList.toggle('is-ready', canDark);
+
+  if (m.darkSpell) {
+    const meta = DARK_SPELL_META[m.darkSpell];
+    magicDarkIcon.textContent = meta.icon;
+    magicDarkName.textContent = meta.name;
+    magicDarkDesc.textContent = meta.shortDesc;
+    touchCastDark.textContent = meta.icon;
+  } else {
+    magicDarkIcon.textContent = '🔮';
+    magicDarkName.textContent = '黑魔法';
+    magicDarkDesc.textContent = '等待充能';
+    touchCastDark.textContent = '🔮';
+  }
+
+  if (m.ready) {
+    magicStatus.textContent = m.darkEnabled
+      ? '✨ 魔法就緒！按 E 或 C 二選一'
+      : '✨ 白魔法就緒！按 E 施放';
+  } else if (snap.mode === 'puzzle') {
+    magicStatus.textContent = `🧩 放方塊充能：${m.puzzleCharge} / ${m.puzzleChargeRequired}`;
+  } else if (m.nextLineMeters !== null) {
+    magicStatus.textContent = `🪄 下一條充能線：${m.nextLineMeters}m`;
+  } else {
+    magicStatus.textContent = '🪄 本局能量線已全數觸發';
+  }
+
+  // 待發黑魔法負面狀態提示標籤
+  const curseTags: string[] = [];
+  if (m.pendingCurses.giant > 0) curseTags.push(`🎹 巨型×${m.pendingCurses.giant}`);
+  if (m.pendingCurses.noRotate > 0) curseTags.push(`🔒 鎖轉×${m.pendingCurses.noRotate}`);
+  if (m.pendingCurses.ice > 0) curseTags.push(`🧊 寒冰×${m.pendingCurses.ice}`);
+  if (m.pendingCurses.dizzy > 0) curseTags.push(`🌀 亂轉×${m.pendingCurses.dizzy}`);
+  if (m.pendingCurses.ghost > 0) curseTags.push(`👻 幽靈×${m.pendingCurses.ghost}`);
+  if (m.pendingCurses.bouncy > 0) curseTags.push(`🫧 氣球×${m.pendingCurses.bouncy}`);
+
+  if (curseTags.length > 0) {
+    magicCurses.innerHTML = curseTags.map((t) => `<span class="curse-pill">${t}</span>`).join('');
+    magicCurses.classList.remove('hidden');
+  } else {
+    magicCurses.classList.add('hidden');
+  }
 }
 
 function previewSelectedMode(): void {
@@ -1318,6 +1536,7 @@ function previewSelectedMode(): void {
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
     platformType: selectedPlatform,
+    magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
   updateModeSelectorUi();
@@ -1458,10 +1677,39 @@ mpPlatformPills.forEach((pill) => {
       room.hazardLevel ?? 'normal',
       room.rotateModes ?? true,
       room.targetTrophies ?? DEFAULT_TARGET_TROPHIES,
-      plat
+      plat,
+      room.magicEnabled !== false
     );
   });
 });
+
+mpMagicPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const enabled = pill.dataset.mpMagic === 'on';
+    const room = mp.getCurrentRoom();
+    if (!room || (room.magicEnabled !== false) === enabled) return;
+    void mp.updateRoomConfig(
+      room.mode,
+      room.raceTargetMeters,
+      room.hazardLevel ?? 'normal',
+      room.rotateModes ?? true,
+      room.targetTrophies ?? DEFAULT_TARGET_TROPHIES,
+      room.platformType ?? 'normal',
+      enabled
+    );
+  });
+});
+
+btnCastLight.addEventListener('click', () => handleCastLight());
+btnCastDark.addEventListener('click', () => handleCastDark());
+
+if (DEBUG_MAGIC) {
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyB' && !e.repeat && screenState === 'playing') {
+      engine.grantDebugMagic();
+    }
+  });
+}
 
 // 綁定主按鈕事件
 btnStart.addEventListener('click', () => {

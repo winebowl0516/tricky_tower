@@ -16,6 +16,12 @@
             ".write": "auth != null && auth.uid == $uid"
           }
         },
+        "spells": {
+          "$spellId": {
+            ".read": "auth != null",
+            ".write": "auth != null && root.child('rooms').child($roomCode).child('players').child(auth.uid).exists() && (!data.exists() || root.child('rooms').child($roomCode).child('hostId').val() == auth.uid)"
+          }
+        },
         "winnerId": {
           ".write": "auth != null && !data.exists() && root.child('rooms').child($roomCode).child('status').val() == 'playing'"
         },

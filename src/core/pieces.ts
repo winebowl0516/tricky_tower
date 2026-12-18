@@ -105,13 +105,14 @@ export const PIECE_COLLIDERS: Record<PieceKind, readonly ColliderRect[]> = {
   ],
 };
 
-/** 計算指定旋轉角度（弧度）下，4 個方格的中心像素偏移 */
-export function getRotatedCellOffsets(kind: PieceKind, angle: number): GridCell[] {
+/** 計算指定旋轉角度（弧度）下，4 個方格的中心像素偏移（支援縮放倍率） */
+export function getRotatedCellOffsets(kind: PieceKind, angle: number, scale = 1): GridCell[] {
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
+  const step = BLOCK_SIZE * scale;
   return PIECE_CELLS[kind].map((cell) => {
-    const px = cell.x * BLOCK_SIZE;
-    const py = cell.y * BLOCK_SIZE;
+    const px = cell.x * step;
+    const py = cell.y * step;
     return {
       x: px * cos - py * sin,
       y: px * sin + py * cos,
@@ -119,15 +120,19 @@ export function getRotatedCellOffsets(kind: PieceKind, angle: number): GridCell[
   });
 }
 
-/** 計算指定旋轉步數（0~3，每步 90° 順時針）下的水平與垂直包圍盒（相對於質心，像素） */
-export function getPieceLocalBounds(kind: PieceKind, angle: number): {
+/** 計算指定旋轉角度下的水平與垂直包圍盒（相對於質心，像素，支援縮放倍率） */
+export function getPieceLocalBounds(
+  kind: PieceKind,
+  angle: number,
+  scale = 1
+): {
   minX: number;
   maxX: number;
   minY: number;
   maxY: number;
 } {
-  const offsets = getRotatedCellOffsets(kind, angle);
-  const half = BLOCK_SIZE / 2;
+  const offsets = getRotatedCellOffsets(kind, angle, scale);
+  const half = (BLOCK_SIZE * scale) / 2;
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;

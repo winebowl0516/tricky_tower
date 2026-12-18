@@ -5,6 +5,7 @@ import {
   DROP_FAIL_Y,
   HALF_BLOCK,
   HAZARDS,
+  MAGIC,
   PHYSICS,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
@@ -16,10 +17,14 @@ import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_COLLIDERS } from './p
 import { createRandomSeed, PieceBag, SeededRng } from './rng';
 import type {
   ActivePieceSnapshot,
+  DarkSpellKind,
   GameConfig,
   HazardKind,
   HazardSnapshot,
+  LightSpellKind,
+  MagicSnapshot,
   PieceKind,
+  PieceModifier,
   PieceSnapshot,
   PlatformType,
   RoundEndReason,
@@ -33,10 +38,28 @@ interface StackedPiece {
   kind: PieceKind;
   body: Matter.Body;
   stable: boolean;
+  modifier: PieceModifier | null;
+  scale: number;
   /** 上一個固定物理步長的狀態，用於高更新率螢幕的渲染插值 */
   prevX: number;
   prevY: number;
   prevAngle: number;
+}
+
+interface FloatingIslandBody {
+  id: number;
+  cx: number;
+  topY: number;
+  w: number;
+  h: number;
+  body: Matter.Body;
+}
+
+interface VineLinkBody {
+  bodyA: Matter.Body;
+  bodyB: Matter.Body;
+  pointB: { x: number; y: number };
+  constraint: Matter.Constraint;
 }
 
 interface ActivePieceState {
@@ -59,6 +82,12 @@ interface ActivePieceState {
   lockResets: number;
   /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
   nudgeCooldown: number;
+  modifier: PieceModifier | null;
+  scale: number;
+  rotationLocked: boolean;
+  dizzy: boolean;
+  dizzyTimer: number;
+  ghost: boolean;
 }
 
 const HALF_PI = Math.PI / 2;
@@ -79,6 +108,11 @@ export class TowerEngine {
   private readonly probeExact: Matter.Body[];
   /** 水平側滑探測剛體（微縮 1.4px，允許緊貼高塔側面滑下不卡住） */
   private readonly probeSlide: Matter.Body[];
+  /** 巨型化（2×）專用探測剛體 */
+  private readonly probeExactGiant: Matter.Body[];
+  private readonly probeSlideGiant: Matter.Body[];
+  /** 浮島防重疊探測剛體 */
+  private readonly islandProbe: Matter.Body;
   private readonly events: TowerEvents;
 
   private seed: string;
@@ -93,6 +127,24 @@ export class TowerEngine {
   private endReason: RoundEndReason = null;
   private bag: PieceBag;
   private hazardRng: SeededRng;
+  private magicRng: SeededRng;
+  private magicReady = false;
+  private readyLightSpell: LightSpellKind | null = null;
+  private readyDarkSpell: DarkSpellKind | null = null;
+  private triggeredLines = new Set<number>();
+  private puzzleCharge = 0;
+  private pendingLightModifier: 'vine' | 'rock' | null = null;
+  private pendingCurses = {
+    giant: 0,
+    noRotate: 0,
+    ice: 0,
+    dizzy: 0,
+    ghost: 0,
+    bouncy: 0,
+  };
+  private islands: FloatingIslandBody[] = [];
+  private vines: VineLinkBody[] = [];
+  private nextIslandId = 1;
   private hazardCooldown = 0;
   private hazardKind: HazardKind | null = null;
   private lastHazardKind: HazardKind | null = null;
@@ -131,10 +183,12 @@ export class TowerEngine {
       maxLives: config?.maxLives ?? RULES.survivalLives,
       hazardLevel: config?.hazardLevel ?? 'normal',
       platformType: config?.platformType ?? 'normal',
+      magicEnabled: Boolean(config?.magicEnabled),
     };
     this.lives = this.config.maxLives;
     this.bag = new PieceBag(this.seed);
     this.hazardRng = new SeededRng(`${this.seed}_HAZARD`);
+    this.magicRng = new SeededRng(`${this.seed}_MAGIC`);
     this.resetHazardState();
 
     this.engine = Matter.Engine.create({
@@ -157,6 +211,16 @@ export class TowerEngine {
     this.probeSlide = Array.from({ length: 4 }, () =>
       Matter.Bodies.rectangle(0, 0, exactSize - 0.8, exactSize - 0.8, { isStatic: true })
     );
+    const giantExact = BLOCK_SIZE * MAGIC.giantScale - PHYSICS.colliderInset;
+    this.probeExactGiant = Array.from({ length: 4 }, () =>
+      Matter.Bodies.rectangle(0, 0, giantExact - 0.6, giantExact, { isStatic: true })
+    );
+    this.probeSlideGiant = Array.from({ length: 4 }, () =>
+      Matter.Bodies.rectangle(0, 0, giantExact - 0.8, giantExact - 0.8, { isStatic: true })
+    );
+    this.islandProbe = Matter.Bodies.rectangle(0, 0, MAGIC.islandWidth, MAGIC.islandHeight, {
+      isStatic: true,
+    });
 
     this.spawnNextPiece();
   }
@@ -166,7 +230,16 @@ export class TowerEngine {
     for (const item of this.stacked) {
       Matter.Composite.remove(this.world, item.body);
     }
+    for (const vine of this.vines) {
+      Matter.Composite.remove(this.world, vine.constraint);
+    }
+    for (const island of this.islands) {
+      Matter.Composite.remove(this.world, island.body);
+    }
     this.stacked = [];
+    this.vines = [];
+    this.islands = [];
+    this.nextIslandId = 1;
     this.active = null;
     this.spawnTimer = 0;
     this.nextId = 1;
@@ -198,6 +271,7 @@ export class TowerEngine {
         maxLives: newConfig.maxLives ?? this.config.maxLives,
         hazardLevel: newConfig.hazardLevel ?? this.config.hazardLevel,
         platformType: nextPlatform,
+        magicEnabled: newConfig.magicEnabled ?? this.config.magicEnabled,
       };
       if (platformChanged) {
         this.rebuildPlatform(this.config.platformType);
@@ -210,7 +284,9 @@ export class TowerEngine {
     }
     this.bag = new PieceBag(this.seed);
     this.hazardRng = new SeededRng(`${this.seed}_HAZARD`);
+    this.magicRng = new SeededRng(`${this.seed}_MAGIC`);
     this.resetHazardState();
+    this.resetMagicState();
     Matter.Engine.clear(this.engine);
 
     this.spawnNextPiece();
@@ -234,7 +310,7 @@ export class TowerEngine {
     if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
 
     const piece = this.active;
-    const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI);
+    const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
     const startX = piece.targetX;
@@ -248,7 +324,7 @@ export class TowerEngine {
     let blockedBody: Matter.Body | null = null;
     for (let i = 1; i <= steps; i++) {
       const testX = startX + ((desired - startX) * i) / steps;
-      const hit = this.findCollision(piece.kind, testX, piece.y, piece.rotationSteps, true);
+      const hit = this.findCollision(piece.kind, testX, piece.y, piece.rotationSteps, true, piece.scale);
       if (hit) {
         blockedBody = hit;
         break;
@@ -269,39 +345,49 @@ export class TowerEngine {
 
   /** 旋轉 90°（1 順時針，-1 逆時針），內建水平與微幅上抬 Wall Kick 方便卡進凹槽 */
   rotate(dir: -1 | 1): void {
-    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
-    if (this.active.kind === 'O') return;
+    this.tryRotate(dir, false);
+  }
+
+  private tryRotate(dir: -1 | 1, ignoreLock: boolean): boolean {
+    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return false;
+    if (!ignoreLock && this.active.rotationLocked) {
+      this.events.onRotateBlocked?.();
+      return false;
+    }
+    if (this.active.kind === 'O') return false;
 
     const piece = this.active;
     const nextRot = (piece.rotationSteps + dir + 4) % 4;
-    const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2];
-    const yKickOffsets = [0, -6, -12];
+    const kickScale = piece.scale;
+    const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map((v) => v * kickScale);
+    const yKickOffsets = [0, -6, -12].map((v) => v * kickScale);
 
     for (const ky of yKickOffsets) {
       for (const kx of xKickOffsets) {
         const testX = piece.x + kx * HALF_BLOCK;
         const testY = piece.y + ky;
-        const bounds = getPieceLocalBounds(piece.kind, nextRot * HALF_PI);
+        const bounds = getPieceLocalBounds(piece.kind, nextRot * HALF_PI, piece.scale);
         if (testX + bounds.minX < -PLAYFIELD_HALF_WIDTH || testX + bounds.maxX > PLAYFIELD_HALF_WIDTH) {
           continue;
         }
-        if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true)) {
+        if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) {
           piece.rotationSteps = nextRot;
           piece.y = testY;
-          const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot);
+          const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot, piece.scale);
           const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
           const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
           const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
           // 若對齊半格後會撞到，就直接保留可旋轉進去的 testX（方便塞進歪斜凹槽）
-          piece.targetX = this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true)
+          piece.targetX = this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true, piece.scale)
             ? testX
             : clampedAligned;
           this.tryRefreshLockDelay();
-          this.events.onRotate?.();
-          return;
+          if (!ignoreLock) this.events.onRotate?.();
+          return true;
         }
       }
     }
+    return false;
   }
 
   setSoftDrop(held: boolean): void {
@@ -367,6 +453,8 @@ export class TowerEngine {
       y: item.prevY + (item.body.position.y - item.prevY) * t,
       angle: item.prevAngle + normalizeAngleDiff(item.body.angle - item.prevAngle) * t,
       stable: item.stable,
+      modifier: item.modifier,
+      scale: item.scale,
     }));
 
     let activeSnapshot: ActivePieceSnapshot | null = null;
@@ -387,6 +475,11 @@ export class TowerEngine {
         isHardDropping: this.active.isHardDropping,
         isGrounded: this.active.lockTimer > 0,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
+        modifier: this.active.modifier,
+        scale: this.active.scale,
+        rotationLocked: this.active.rotationLocked,
+        dizzy: this.active.dizzy,
+        ghost: this.active.ghost,
       };
     }
 
@@ -418,6 +511,7 @@ export class TowerEngine {
       hazardLevel: this.config.hazardLevel,
       platformType: this.config.platformType,
       hazard: this.getHazardSnapshot(),
+      magic: this.getMagicSnapshot(),
       stacked: stackedSnapshots,
       active: activeSnapshot,
       nextKind: this.bag.peek(),
@@ -433,9 +527,47 @@ export class TowerEngine {
 
   private spawnNextPiece(): void {
     const kind = this.bag.draw();
+    let scale = 1;
+    let modifier: PieceModifier | null = null;
+    let rotationLocked = false;
+    let dizzy = false;
+    let ghost = false;
+
+    if (this.config.magicEnabled) {
+      if (this.pendingLightModifier) {
+        modifier = this.pendingLightModifier;
+        this.pendingLightModifier = null;
+      }
+      if (this.pendingCurses.giant > 0) {
+        scale = MAGIC.giantScale;
+        this.pendingCurses.giant -= 1;
+      }
+      if (this.pendingCurses.noRotate > 0) {
+        rotationLocked = true;
+        this.pendingCurses.noRotate -= 1;
+      }
+      if (this.pendingCurses.dizzy > 0) {
+        dizzy = true;
+        this.pendingCurses.dizzy -= 1;
+      }
+      if (this.pendingCurses.ghost > 0) {
+        ghost = true;
+        this.pendingCurses.ghost -= 1;
+      }
+      // 白魔法詞綴優先於黑魔法物理詞綴；若尚未附魔則套用寒冰或彈力
+      if (!modifier && this.pendingCurses.ice > 0) {
+        modifier = 'ice';
+        this.pendingCurses.ice -= 1;
+      } else if (!modifier && this.pendingCurses.bouncy > 0) {
+        modifier = 'bouncy';
+        this.pendingCurses.bouncy -= 1;
+      }
+    }
+
     const spawnRefY = Math.min(this.cameraDesiredY, this.highestStableY);
-    const spawnY = Math.min(CONTROL.minSpawnY, spawnRefY - CONTROL.spawnOffsetY);
-    const alignedX = this.alignToHalfGrid(0, kind, 0);
+    const extraOffset = scale > 1 ? BLOCK_SIZE * 1.6 : 0;
+    const spawnY = Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
+    const alignedX = this.alignToHalfGrid(0, kind, 0, scale);
 
     this.active = {
       id: this.nextId++,
@@ -452,12 +584,18 @@ export class TowerEngine {
       lockTimer: 0,
       lockResets: 0,
       nudgeCooldown: 0,
+      modifier,
+      scale,
+      rotationLocked,
+      dizzy,
+      dizzyTimer: MAGIC.dizzyIntervalSec,
+      ghost,
     };
   }
 
   /** 確保方塊邊緣對齊半格刻度，左右微調時視覺最整齊 */
-  private alignToHalfGrid(x: number, kind: PieceKind, rotationSteps: number): number {
-    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI);
+  private alignToHalfGrid(x: number, kind: PieceKind, rotationSteps: number, scale = 1): number {
+    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI, scale);
     const leftEdge = x + bounds.minX;
     const snappedLeft = Math.round(leftEdge / HALF_BLOCK) * HALF_BLOCK;
     return snappedLeft - bounds.minX;
@@ -475,6 +613,16 @@ export class TowerEngine {
     const piece = this.active;
     if (piece.nudgeCooldown > 0) {
       piece.nudgeCooldown = Math.max(0, piece.nudgeCooldown - dt);
+    }
+
+    // 黑魔法「隨機亂轉」：在空中未接觸時定期自動旋轉 90°
+    if (piece.dizzy && !piece.isHardDropping && piece.lockTimer === 0) {
+      piece.dizzyTimer -= dt;
+      if (piece.dizzyTimer <= 0) {
+        piece.dizzyTimer = MAGIC.dizzyIntervalSec;
+        const dir: -1 | 1 = this.magicRng.next() < 0.5 ? -1 : 1;
+        this.tryRotate(dir, true);
+      }
     }
 
     // 1. 水平等速平滑追蹤（長按時滑順無頓挫，輕按時乾脆俐落）
@@ -507,10 +655,10 @@ export class TowerEngine {
       const stepY = Math.min(remainingY, CONTROL.maxCollisionStep);
       const nextY = piece.y + stepY;
 
-      if (this.wouldCollide(piece.kind, piece.x, nextY, piece.rotationSteps, false)) {
+      if (this.wouldCollide(piece.kind, piece.x, nextY, piece.rotationSteps, false, piece.scale)) {
         // 角落微幅滑導：若只差極小距離（≤ 6px）就能完全掉進洞口，順勢滑進去
         if (!piece.isHardDropping && piece.lockTimer === 0) {
-          const assistX = this.findCornerAssistX(piece.kind, piece.x, nextY, piece.rotationSteps);
+          const assistX = this.findCornerAssistX(piece.kind, piece.x, nextY, piece.rotationSteps, piece.scale);
           if (assistX !== null) {
             piece.x = assistX;
             piece.targetX = assistX;
@@ -525,7 +673,7 @@ export class TowerEngine {
         let high = nextY;
         for (let i = 0; i < 6; i++) {
           const mid = (low + high) * 0.5;
-          if (this.wouldCollide(piece.kind, piece.x, mid, piece.rotationSteps, false)) {
+          if (this.wouldCollide(piece.kind, piece.x, mid, piece.rotationSteps, false, piece.scale)) {
             high = mid;
           } else {
             low = mid;
@@ -570,7 +718,16 @@ export class TowerEngine {
     while (remaining > 0) {
       const step = Math.min(remaining, CONTROL.maxCollisionStep);
       const nextX = x + dir * step;
-      if (this.wouldCollide(this.active.kind, nextX, this.active.y, this.active.rotationSteps, true)) {
+      if (
+        this.wouldCollide(
+          this.active.kind,
+          nextX,
+          this.active.y,
+          this.active.rotationSteps,
+          true,
+          this.active.scale
+        )
+      ) {
         this.active.targetX = x;
         return x;
       }
@@ -585,13 +742,29 @@ export class TowerEngine {
     const piece = this.active;
     const exactAngle = piece.rotationSteps * HALF_PI;
     const colliders = PIECE_COLLIDERS[piece.kind];
+    const unit = BLOCK_SIZE * piece.scale;
+
+    let friction: number = PHYSICS.blockFriction;
+    let frictionStatic: number = PHYSICS.blockFrictionStatic;
+    let restitution: number = PHYSICS.blockRestitution;
+    let density: number = PHYSICS.blockDensity;
+
+    if (piece.modifier === 'rock') {
+      density *= MAGIC.rockDensityMult;
+      frictionStatic *= MAGIC.rockFrictionStaticMult;
+    } else if (piece.modifier === 'ice') {
+      friction = MAGIC.iceFriction;
+      frictionStatic = MAGIC.iceFrictionStatic;
+    } else if (piece.modifier === 'bouncy') {
+      restitution = MAGIC.bouncyRestitution;
+    }
 
     const bodyOptions: Matter.IBodyDefinition = {
-      friction: PHYSICS.blockFriction,
-      frictionStatic: PHYSICS.blockFrictionStatic,
+      friction,
+      frictionStatic,
       frictionAir: PHYSICS.blockFrictionAir,
-      restitution: PHYSICS.blockRestitution,
-      density: PHYSICS.blockDensity,
+      restitution,
+      density,
       slop: PHYSICS.blockSlop,
       sleepThreshold: PHYSICS.sleepThreshold,
     };
@@ -602,10 +775,10 @@ export class TowerEngine {
     if (colliders.length === 1) {
       const c = colliders[0];
       body = Matter.Bodies.rectangle(
-        piece.x + c.cx * BLOCK_SIZE,
-        piece.y + c.cy * BLOCK_SIZE,
-        c.w * BLOCK_SIZE - inset,
-        c.h * BLOCK_SIZE - inset,
+        piece.x + c.cx * unit,
+        piece.y + c.cy * unit,
+        c.w * unit - inset,
+        c.h * unit - inset,
         {
           ...bodyOptions,
           label: `piece_${piece.kind}_${piece.id}`,
@@ -615,19 +788,19 @@ export class TowerEngine {
     } else {
       const parts = colliders.map((c) =>
         Matter.Bodies.rectangle(
-          c.cx * BLOCK_SIZE,
-          c.cy * BLOCK_SIZE,
-          c.w * BLOCK_SIZE - inset,
-          c.h * BLOCK_SIZE - inset,
+          c.cx * unit,
+          c.cy * unit,
+          c.w * unit - inset,
+          c.h * unit - inset,
           bodyOptions
         )
       );
       body = Matter.Body.create({
         parts,
-        friction: PHYSICS.blockFriction,
-        frictionStatic: PHYSICS.blockFrictionStatic,
+        friction,
+        frictionStatic,
         frictionAir: PHYSICS.blockFrictionAir,
-        restitution: PHYSICS.blockRestitution,
+        restitution,
         slop: PHYSICS.blockSlop,
         sleepThreshold: PHYSICS.sleepThreshold,
         label: `piece_${piece.kind}_${piece.id}`,
@@ -655,13 +828,20 @@ export class TowerEngine {
       kind: piece.kind,
       body,
       stable: false,
+      modifier: piece.modifier,
+      scale: piece.scale,
       prevX: body.position.x,
       prevY: body.position.y,
       prevAngle: body.angle,
     });
 
+    // 白魔法「藤蔓」：落地後自動捆住周圍最近的 3～4 個方塊（含底座／浮島）
+    if (piece.modifier === 'vine' && !isFreeFall) {
+      this.attachVinesToBody(body);
+    }
+
     if (!isFreeFall) {
-      const bounds = getPieceLocalBounds(piece.kind, exactAngle);
+      const bounds = getPieceLocalBounds(piece.kind, exactAngle, piece.scale);
       this.events.onLand?.({
         x: piece.x,
         y: piece.y + bounds.maxY,
@@ -671,6 +851,14 @@ export class TowerEngine {
     }
 
     this.placedCount += 1;
+    // 益智模式：每安全放置指定數量方塊充能 1 次
+    if (this.config.magicEnabled && this.config.mode === 'puzzle' && !isFreeFall && !this.magicReady) {
+      this.puzzleCharge += 1;
+      if (this.puzzleCharge >= MAGIC.puzzleBlocksPerCharge) {
+        this.puzzleCharge = 0;
+        this.grantMagicCharge();
+      }
+    }
     this.active = null;
     this.spawnTimer = CONTROL.spawnDelay;
   }
@@ -801,8 +989,9 @@ export class TowerEngine {
     const env = Math.sin(Math.min(1, this.hazardTimer / Math.max(0.1, this.hazardDuration)) * Math.PI);
     const strength = 0.35 + 0.65 * env;
 
-    // 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響；不影響空中未放置方塊）
+    // 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響；岩石方塊免疫陣風；不影響空中未放置方塊）
     for (const item of this.stacked) {
+      if (item.modifier === 'rock') continue;
       const heightPx = -item.body.position.y;
       if (heightPx < BLOCK_SIZE * 1.2) continue;
       if (item.body.isSleeping) Matter.Sleeping.set(item.body, false);
@@ -829,7 +1018,7 @@ export class TowerEngine {
       }
     }
 
-    if (hitItem) {
+    if (hitItem && hitItem.modifier !== 'rock') {
       const pushDir =
         hitItem.body.position.x >= this.hazardStrikeX
           ? 1
@@ -871,19 +1060,20 @@ export class TowerEngine {
     kind: PieceKind,
     x: number,
     nextY: number,
-    rotationSteps: number
+    rotationSteps: number,
+    scale = 1
   ): number | null {
-    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI);
+    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI, scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
 
     for (let offset = 1; offset <= CONTROL.cornerAssistMaxPx; offset++) {
       const leftX = x - offset;
-      if (leftX >= minCenterX && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false)) {
+      if (leftX >= minCenterX && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false, scale)) {
         return leftX;
       }
       const rightX = x + offset;
-      if (rightX <= maxCenterX && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false)) {
+      if (rightX <= maxCenterX && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false, scale)) {
         return rightX;
       }
     }
@@ -900,6 +1090,7 @@ export class TowerEngine {
 
       // 判定是否掉出平台下方
       if (body.position.y > DROP_FAIL_Y) {
+        this.removeVinesForBody(body.id);
         Matter.Composite.remove(this.world, body);
         this.stacked.splice(i, 1);
         this.droppedCount += 1;
@@ -941,6 +1132,11 @@ export class TowerEngine {
 
     this.highestStableY = minStableY;
     this.heightMeters = Math.max(0, -minStableY / PIXELS_PER_METER);
+
+    // 檢查高度能量線充能（非益智模式）
+    if (this.status === 'playing' && this.config.magicEnabled && this.config.mode !== 'puzzle') {
+      this.checkMagicHeightLines();
+    }
 
     if (this.heightMeters > this.bestHeightMeters) {
       this.bestHeightMeters = this.heightMeters;
@@ -1047,6 +1243,9 @@ export class TowerEngine {
 
   private getObstacles(): Matter.Body[] {
     const bodies: Matter.Body[] = [...this.platformBodies];
+    for (const island of this.islands) {
+      bodies.push(island.body);
+    }
     for (const item of this.stacked) {
       bodies.push(item.body);
     }
@@ -1058,12 +1257,20 @@ export class TowerEngine {
     x: number,
     y: number,
     rotationSteps: number,
-    useSlideTolerance: boolean
+    useSlideTolerance: boolean,
+    scale = 1
   ): Matter.Body | null {
     const angle = rotationSteps * HALF_PI;
-    const offsets = getRotatedCellOffsets(kind, angle);
+    const offsets = getRotatedCellOffsets(kind, angle, scale);
     const obstacles = this.getObstacles();
-    const probes = useSlideTolerance ? this.probeSlide : this.probeExact;
+    const isGiant = scale > 1.5;
+    const probes = useSlideTolerance
+      ? isGiant
+        ? this.probeSlideGiant
+        : this.probeSlide
+      : isGiant
+        ? this.probeExactGiant
+        : this.probeExact;
 
     for (let i = 0; i < 4; i++) {
       const part = probes[i];
@@ -1089,9 +1296,10 @@ export class TowerEngine {
     x: number,
     y: number,
     rotationSteps: number,
-    useSlideTolerance: boolean
+    useSlideTolerance: boolean,
+    scale = 1
   ): boolean {
-    return this.findCollision(kind, x, y, rotationSteps, useSlideTolerance) !== null;
+    return this.findCollision(kind, x, y, rotationSteps, useSlideTolerance, scale) !== null;
   }
 
   /** 粗略估算空中方塊直落時的落點 Y 座標（給輔助虛線使用） */
@@ -1101,15 +1309,19 @@ export class TowerEngine {
     y: number
   ): number | null {
     const angle = piece.rotationSteps * HALF_PI;
-    const bounds = getPieceLocalBounds(piece.kind, angle);
+    const bounds = getPieceLocalBounds(piece.kind, angle, piece.scale);
     const left = x + bounds.minX + 1;
     const right = x + bounds.maxX - 1;
     const bottom = y + bounds.maxY;
 
     let landingY: number | null = null;
 
-    // 檢查所有底座區塊（雙島中間空隙會自然穿透，階梯兩側會精準停在各自高度）
-    for (const plat of this.platformBodies) {
+    // 檢查所有底座與浮島區塊（雙島中間空隙會自然穿透，階梯兩側會精準停在各自高度）
+    const staticSurfaces: Matter.Body[] = [
+      ...this.platformBodies,
+      ...this.islands.map((isl) => isl.body),
+    ];
+    for (const plat of staticSurfaces) {
       const b = plat.bounds;
       if (right > b.min.x && left < b.max.x && b.min.y >= bottom - 2) {
         if (landingY === null || b.min.y < landingY) {
@@ -1128,6 +1340,313 @@ export class TowerEngine {
     }
 
     return landingY;
+  }
+
+  // ==================== 黑白魔法系統 ====================
+
+  /** 施放目前待命的白魔法；成功回傳法術類型，否則回傳 null */
+  castLightSpell(): LightSpellKind | null {
+    if (this.status !== 'playing' || !this.config.magicEnabled || this.isRaceHolding()) return null;
+    if (!this.magicReady || !this.readyLightSpell) return null;
+
+    const spell = this.readyLightSpell;
+    let fxX = this.active ? this.active.x : 0;
+    let fxY = this.active ? this.active.y : this.highestStableY;
+
+    if (spell === 'destroy') {
+      if (!this.active) return null;
+      this.active = null;
+      this.spawnTimer = CONTROL.spawnDelay;
+    } else if (spell === 'vine' || spell === 'rock') {
+      if (this.active) {
+        this.active.modifier = spell;
+      } else {
+        this.pendingLightModifier = spell;
+      }
+    } else if (spell === 'island') {
+      const created = this.spawnFloatingIsland();
+      fxX = created.cx;
+      fxY = created.topY;
+    } else if (spell === 'heal') {
+      this.lives = Math.min(this.config.maxLives, this.lives + 1);
+      fxX = 0;
+      fxY = this.highestStableY - BLOCK_SIZE * 2;
+    }
+
+    this.consumeMagicCharge();
+    this.events.onLightSpellCast?.({ spell, x: fxX, y: fxY });
+    return spell;
+  }
+
+  /** 施放目前待命的黑魔法（回傳法術類型交由呼叫端透過網路送給對手） */
+  castDarkSpell(): DarkSpellKind | null {
+    if (this.status !== 'playing' || !this.config.magicEnabled || this.isRaceHolding()) return null;
+    if (this.config.mode === 'puzzle') return null;
+    if (!this.magicReady || !this.readyDarkSpell) return null;
+
+    const spell = this.readyDarkSpell;
+    this.consumeMagicCharge();
+    return spell;
+  }
+
+  /** 承受來自對手的黑魔法 */
+  receiveDarkSpell(spell: DarkSpellKind): void {
+    if (this.status !== 'playing' || !this.config.magicEnabled) return;
+    if (this.config.mode === 'puzzle') return;
+
+    if (spell === 'giant') {
+      this.pendingCurses.giant += 1;
+    } else if (spell === 'noRotate') {
+      this.pendingCurses.noRotate += MAGIC.noRotateCharges;
+    } else if (spell === 'ice') {
+      // 若目前空中方塊尚未附魔則直接凍結，否則給下一塊
+      if (this.active && !this.active.modifier) {
+        this.active.modifier = 'ice';
+      } else {
+        this.pendingCurses.ice += 1;
+      }
+    } else if (spell === 'dizzy') {
+      this.pendingCurses.dizzy += MAGIC.dizzyCharges;
+    } else if (spell === 'ghost') {
+      this.pendingCurses.ghost += MAGIC.ghostCharges;
+    } else if (spell === 'bouncy') {
+      this.pendingCurses.bouncy += 1;
+    }
+
+    this.events.onDarkSpellReceived?.({ spell });
+  }
+
+  /** 開發測試用：立即補滿一次魔法充能 */
+  grantDebugMagic(): void {
+    if (!this.config.magicEnabled) return;
+    this.grantMagicCharge();
+  }
+
+  private resetMagicState(): void {
+    this.magicReady = false;
+    this.readyLightSpell = null;
+    this.readyDarkSpell = null;
+    this.triggeredLines.clear();
+    this.puzzleCharge = 0;
+    this.pendingLightModifier = null;
+    this.pendingCurses = {
+      giant: 0,
+      noRotate: 0,
+      ice: 0,
+      dizzy: 0,
+      ghost: 0,
+      bouncy: 0,
+    };
+  }
+
+  private consumeMagicCharge(): void {
+    this.magicReady = false;
+    this.readyLightSpell = null;
+    this.readyDarkSpell = null;
+  }
+
+  private checkMagicHeightLines(): void {
+    const interval = MAGIC.lineIntervalMeters;
+    const maxLine =
+      this.config.mode === 'race'
+        ? Math.floor((this.config.raceTargetMeters - 0.5) / interval) * interval
+        : Math.floor(this.heightMeters / interval) * interval;
+
+    for (let m = interval; m <= maxLine && m <= this.heightMeters; m += interval) {
+      if (!this.triggeredLines.has(m)) {
+        this.triggeredLines.add(m);
+        // 若目前尚未施放則保留原法術不疊加
+        if (!this.magicReady) {
+          this.grantMagicCharge();
+        }
+      }
+    }
+  }
+
+  private grantMagicCharge(): void {
+    const light = this.drawLightSpell();
+    const dark = this.config.mode === 'puzzle' ? null : this.drawDarkSpell();
+    this.magicReady = true;
+    this.readyLightSpell = light;
+    this.readyDarkSpell = dark;
+    this.events.onMagicReady?.({ light, dark });
+  }
+
+  private drawLightSpell(): LightSpellKind {
+    const pool: LightSpellKind[] = ['vine', 'rock', 'island', 'destroy'];
+    // 生存模式且尚未滿血時，加入「回血」白魔法
+    if (this.config.mode === 'survival' && this.lives < this.config.maxLives) {
+      pool.push('heal');
+    }
+    return pool[Math.floor(this.magicRng.next() * pool.length)];
+  }
+
+  private drawDarkSpell(): DarkSpellKind {
+    const pool: DarkSpellKind[] = ['giant', 'noRotate', 'ice', 'dizzy', 'ghost', 'bouncy'];
+    return pool[Math.floor(this.magicRng.next() * pool.length)];
+  }
+
+  private spawnFloatingIsland(): FloatingIslandBody {
+    const w = MAGIC.islandWidth;
+    const h = MAGIC.islandHeight;
+    const rawX = this.active ? this.active.x : 0;
+    const minX = -PLAYFIELD_HALF_WIDTH + w / 2;
+    const maxX = PLAYFIELD_HALF_WIDTH - w / 2;
+    const cx = Math.max(minX, Math.min(maxX, Math.round(rawX / HALF_BLOCK) * HALF_BLOCK));
+
+    let topY = Math.min(this.highestStableY - MAGIC.islandOffsetAboveTop, -MAGIC.islandOffsetAboveTop);
+    const obstacles = this.getObstacles();
+    for (let i = 0; i < 14; i++) {
+      Matter.Body.setPosition(this.islandProbe, { x: cx, y: topY + h / 2 });
+      const hits = Matter.Query.collides(this.islandProbe, obstacles);
+      if (hits.length === 0) break;
+      topY -= HALF_BLOCK;
+    }
+
+    const id = this.nextIslandId++;
+    const body = Matter.Bodies.rectangle(cx, topY + h / 2, w, h, {
+      isStatic: true,
+      friction: PHYSICS.platformFriction,
+      frictionStatic: PHYSICS.platformFrictionStatic,
+      restitution: 0.0,
+      slop: PHYSICS.blockSlop,
+      label: `island_${id}`,
+    });
+    Matter.Composite.add(this.world, body);
+    const island: FloatingIslandBody = { id, cx, topY, w, h, body };
+    this.islands.push(island);
+
+    // 若目前空中方塊剛好會與新浮島重疊或低於浮島，將其溫和上推避免卡死
+    if (this.active) {
+      const bounds = getPieceLocalBounds(
+        this.active.kind,
+        this.active.rotationSteps * HALF_PI,
+        this.active.scale
+      );
+      if (
+        this.active.x + bounds.maxX > cx - w / 2 &&
+        this.active.x + bounds.minX < cx + w / 2 &&
+        this.active.y + bounds.maxY > topY - 8
+      ) {
+        const safeY = topY - bounds.maxY - BLOCK_SIZE * 1.1;
+        this.active.y = Math.min(this.active.y, safeY);
+        this.active.prevY = this.active.y;
+        this.active.lockTimer = 0;
+      }
+    }
+
+    return island;
+  }
+
+  private attachVinesToBody(sourceBody: Matter.Body): void {
+    const sx = sourceBody.position.x;
+    const sy = sourceBody.position.y;
+
+    interface Candidate {
+      body: Matter.Body;
+      pointB: { x: number; y: number };
+      dist: number;
+    }
+    const candidates: Candidate[] = [];
+
+    // 1. 其他已堆疊方塊
+    for (const item of this.stacked) {
+      if (item.body.id === sourceBody.id) continue;
+      const dx = item.body.position.x - sx;
+      const dy = item.body.position.y - sy;
+      candidates.push({
+        body: item.body,
+        pointB: { x: 0, y: 0 },
+        dist: Math.hypot(dx, dy),
+      });
+    }
+
+    // 2. 底座與浮島（取最近點，避免拉到平台遠處中心）
+    const statics = [...this.platformBodies, ...this.islands.map((isl) => isl.body)];
+    for (const sb of statics) {
+      const b = sb.bounds;
+      const closestX = Math.max(b.min.x, Math.min(b.max.x, sx));
+      const closestY = Math.max(b.min.y, Math.min(b.max.y, sy));
+      const dist = Math.hypot(closestX - sx, closestY - sy);
+      candidates.push({
+        body: sb,
+        pointB: { x: closestX - sb.position.x, y: closestY - sb.position.y },
+        dist,
+      });
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    let chosen = candidates.filter((c) => c.dist <= MAGIC.vineSearchRadius);
+    if (chosen.length < MAGIC.vineMinTargets) {
+      chosen = candidates.filter((c) => c.dist <= MAGIC.vineFallbackRadius);
+    }
+    chosen = chosen.slice(0, MAGIC.vineMaxTargets);
+
+    for (const target of chosen) {
+      const constraint = Matter.Constraint.create({
+        bodyA: sourceBody,
+        bodyB: target.body,
+        pointA: { x: 0, y: 0 },
+        pointB: target.pointB,
+        length: Math.max(8, target.dist),
+        stiffness: MAGIC.vineStiffness,
+        damping: MAGIC.vineDamping,
+      });
+      Matter.Composite.add(this.world, constraint);
+      this.vines.push({
+        bodyA: sourceBody,
+        bodyB: target.body,
+        pointB: target.pointB,
+        constraint,
+      });
+    }
+  }
+
+  private removeVinesForBody(bodyId: number): void {
+    for (let i = this.vines.length - 1; i >= 0; i--) {
+      const v = this.vines[i];
+      if (v.bodyA.id === bodyId || v.bodyB.id === bodyId) {
+        Matter.Composite.remove(this.world, v.constraint);
+        this.vines.splice(i, 1);
+      }
+    }
+  }
+
+  private getMagicSnapshot(): MagicSnapshot {
+    const enabled = Boolean(this.config.magicEnabled);
+    const darkEnabled = enabled && this.config.mode !== 'puzzle';
+    let nextLineMeters: number | null = null;
+    if (enabled && this.config.mode !== 'puzzle') {
+      const interval = MAGIC.lineIntervalMeters;
+      const limit =
+        this.config.mode === 'race' ? this.config.raceTargetMeters - 0.5 : Infinity;
+      let m = interval;
+      while (this.triggeredLines.has(m)) {
+        m += interval;
+      }
+      if (m <= limit) nextLineMeters = m;
+    }
+
+    return {
+      enabled,
+      darkEnabled,
+      ready: this.magicReady,
+      lightSpell: this.readyLightSpell,
+      darkSpell: this.readyDarkSpell,
+      nextLineMeters,
+      triggeredLines: Array.from(this.triggeredLines).sort((a, b) => a - b),
+      puzzleCharge: this.puzzleCharge,
+      puzzleChargeRequired: MAGIC.puzzleBlocksPerCharge,
+      pendingCurses: { ...this.pendingCurses },
+      islands: this.islands.map(({ id, cx, topY, w, h }) => ({ id, cx, topY, w, h })),
+      vines: this.vines.map((v) => ({
+        x1: v.bodyA.position.x,
+        y1: v.bodyA.position.y,
+        x2: v.bodyB.position.x + v.pointB.x,
+        y2: v.bodyB.position.y + v.pointB.y,
+      })),
+    };
   }
 }
 

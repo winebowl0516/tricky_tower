@@ -1,4 +1,11 @@
-import type { PieceKind, PlatformSegment, PlatformType } from './types';
+import type {
+  DarkSpellKind,
+  LightSpellKind,
+  PieceKind,
+  PieceModifier,
+  PlatformSegment,
+  PlatformType,
+} from './types';
 
 /** 單一正方形格子的像素尺寸 */
 export const BLOCK_SIZE = 42;
@@ -111,6 +118,100 @@ export const HAZARDS = {
     fogActive: 9.5,
   },
 } as const;
+
+/** 黑白魔法系統平衡參數 */
+export const MAGIC = {
+  /** 高度能量線間距（公尺） */
+  lineIntervalMeters: 4,
+  /** 益智模式每次充能所需放置方塊數 */
+  puzzleBlocksPerCharge: 4,
+  /** 藤蔓最少／最多捆綁目標數 */
+  vineMinTargets: 3,
+  vineMaxTargets: 4,
+  /** 藤蔓優先搜尋半徑（像素） */
+  vineSearchRadius: BLOCK_SIZE * 2.8,
+  /** 藤蔓擴展搜尋半徑（若優先半徑內不足 3 個） */
+  vineFallbackRadius: BLOCK_SIZE * 4.5,
+  vineStiffness: 0.85,
+  vineDamping: 0.2,
+  /** 岩石密度與靜摩擦倍率 */
+  rockDensityMult: 3.5,
+  rockFrictionStaticMult: 2.0,
+  /** 浮島尺寸（像素）與生成偏移 */
+  islandWidth: BLOCK_SIZE * 3,
+  islandHeight: Math.round(BLOCK_SIZE * 0.65),
+  islandOffsetAboveTop: BLOCK_SIZE * 2.5,
+  /** 巨型化縮放倍率 */
+  giantScale: 2,
+  /** 寒冰摩擦係數 */
+  iceFriction: 0.04,
+  iceFrictionStatic: 0.08,
+  /** 彈力氣球彈性係數 */
+  bouncyRestitution: 0.68,
+  /** 鎖定旋轉影響方塊數 */
+  noRotateCharges: 3,
+  /** 隨機亂轉影響方塊數與旋轉間隔（秒） */
+  dizzyCharges: 2,
+  dizzyIntervalSec: 1.2,
+  /** 幽靈閃爍影響方塊數與閃爍週期（秒） */
+  ghostCharges: 2,
+  ghostPeriodSec: 1.2,
+} as const;
+
+export interface SpellMeta {
+  icon: string;
+  name: string;
+  shortDesc: string;
+}
+
+export const LIGHT_SPELL_META: Record<LightSpellKind, SpellMeta> = {
+  vine: { icon: '🌿', name: '藤蔓', shortDesc: '捆住周圍 3～4 塊' },
+  rock: { icon: '🪨', name: '岩石', shortDesc: '超重防滑免疫風雷' },
+  island: { icon: '🏝️', name: '浮島', shortDesc: '在目前位置上方生成浮台' },
+  destroy: { icon: '💥', name: '摧毀', shortDesc: '粉碎目前空中方塊' },
+  heal: { icon: '❤️', name: '回血', shortDesc: '回復 1 顆愛心' },
+};
+
+export const DARK_SPELL_META: Record<DarkSpellKind, SpellMeta> = {
+  giant: { icon: '🎹', name: '巨型化', shortDesc: '下 1 塊放大 2 倍' },
+  noRotate: { icon: '🔒', name: '鎖旋轉', shortDesc: '下 3 塊無法旋轉' },
+  ice: { icon: '🧊', name: '寒冰', shortDesc: '下 1 塊變超滑冰磚' },
+  dizzy: { icon: '🌀', name: '亂轉', shortDesc: '下 2 塊空中自動亂轉' },
+  ghost: { icon: '👻', name: '幽靈', shortDesc: '下 2 塊空中閃爍隱形' },
+  bouncy: { icon: '🫧', name: '氣球', shortDesc: '下 1 塊落地彈跳' },
+};
+
+/** 特殊魔法詞綴方塊的覆蓋配色 */
+export const MODIFIER_PALETTES: Record<PieceModifier, PiecePalette> = {
+  vine: {
+    base: '#22c55e',
+    light: '#bbf7d0',
+    dark: '#15803d',
+    border: '#14532d',
+    accent: '#dcfce7',
+  },
+  rock: {
+    base: '#64748b',
+    light: '#cbd5e1',
+    dark: '#334155',
+    border: '#0f172a',
+    accent: '#e2e8f0',
+  },
+  ice: {
+    base: '#7dd3fc',
+    light: '#f0f9ff',
+    dark: '#0284c7',
+    border: '#0369a1',
+    accent: '#ffffff',
+  },
+  bouncy: {
+    base: '#f472b6',
+    light: '#fce7f3',
+    dark: '#db2777',
+    border: '#831843',
+    accent: '#fdf2f8',
+  },
+};
 
 /** 空中操控速度（像素 / 秒） */
 export const CONTROL = {

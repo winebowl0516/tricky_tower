@@ -290,6 +290,85 @@ export class SoundEngine {
     this.tone(ctx, 210, 165, 0.45, 'triangle', 0.07);
   }
 
+  /** 魔法充能完成提示音 */
+  playMagicReady(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.055;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.08, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(this.out(ctx));
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /** 施放白魔法（明亮豎琴感） */
+  playLightSpell(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 880, 1174.66].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t + 0.26);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(this.out(ctx));
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  /** 施放黑魔法（低沉神祕） */
+  playDarkSpellCast(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.tone(ctx, 320, 130, 0.3, 'sawtooth', 0.075);
+  }
+
+  /** 遭到對手黑魔法命中 */
+  playDarkSpellHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [220, 155].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      const t = now + i * 0.09;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, t + 0.22);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.09, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.out(ctx));
+      osc.start(t);
+      osc.stop(t + 0.25);
+    });
+  }
+
+  /** 鎖定旋轉時按下旋轉鍵的鈍響 */
+  playRotateBlocked(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.tone(ctx, 140, 95, 0.09, 'square', 0.045);
+  }
+
   private tone(
     ctx: AudioContext,
     startFreq: number,

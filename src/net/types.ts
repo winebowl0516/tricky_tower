@@ -1,8 +1,10 @@
-import { RULES } from '../core/constants';
+import { MAGIC, RULES } from '../core/constants';
 import type {
+  DarkSpellKind,
   GameMode,
   HazardLevel,
   PieceKind,
+  PieceModifier,
   PlatformType,
   RoundStatus,
   TowerSnapshot,
@@ -17,8 +19,18 @@ export interface RoomPlayer {
   joinedAt: number;
 }
 
-/** [kindIndex, x, y, angle * 100]（極致省流量的精簡方塊格式） */
-export type CompactPiece = [number, number, number, number];
+/** [kindIndex, x, y, angle * 100, flags?]（極致省流量的精簡方塊格式） */
+export type CompactPiece = [number, number, number, number] | [number, number, number, number, number];
+
+/** 透過 Firebase 即時傳遞的黑魔法攻擊事件 */
+export interface SpellEvent {
+  from: string;
+  fromName: string;
+  to: string;
+  spell: DarkSpellKind;
+  roundId: number;
+  t: number;
+}
 
 /** 透過 Firebase 同步的精簡高塔快照（每座塔約 200~500 bytes） */
 export interface CompactSnapshot {
@@ -46,6 +58,8 @@ export interface CompactSnapshot {
   s?: CompactPiece[];
   /** 空中方塊（若無則為 null / omitted） */
   a?: CompactPiece | null;
+  /** 白魔法生成的浮島清單 [cx, topY] */
+  is?: [number, number][];
   /** 更新時間戳 */
   t: number;
 }
@@ -58,6 +72,8 @@ export interface RoomData {
   raceTargetMeters: number;
   hazardLevel?: HazardLevel;
   platformType?: PlatformType;
+  /** 是否啟用黑白魔法系統（預設 true） */
+  magicEnabled?: boolean;
   /** 是否為錦標賽三模式輪換（競速 → 生存 → 益智） */
   rotateModes?: boolean;
   /** 錦標賽奪冠目標獎盃數（預設 10） */
@@ -84,6 +100,7 @@ export interface RoomData {
   createdAt: number;
   players?: Record<string, RoomPlayer>;
   snapshots?: Record<string, CompactSnapshot>;
+  spells?: Record<string, SpellEvent>;
 }
 
 const KIND_LIST: readonly PieceKind[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
@@ -97,8 +114,43 @@ function indexToKind(idx: number): PieceKind {
   return KIND_LIST[idx] ?? 'I';
 }
 
+const MODIFIER_LIST: readonly PieceModifier[] = ['vine', 'rock', 'ice', 'bouncy'];
+
+function encodePieceFlags(modifier?: PieceModifier | null, scale?: number): number {
+  const modCode = modifier ? MODIFIER_LIST.indexOf(modifier) + 1 : 0;
+  const giantBit = (scale ?? 1) > 1.5 ? 8 : 0;
+  return modCode | giantBit;
+}
+
+function decodePieceFlags(flags?: number): { modifier: PieceModifier | null; scale: number } {
+  if (!flags) return { modifier: null, scale: 1 };
+  const modCode = flags & 7;
+  const modifier = modCode > 0 ? MODIFIER_LIST[modCode - 1] ?? null : null;
+  const scale = (flags & 8) !== 0 ? MAGIC.giantScale : 1;
+  return { modifier, scale };
+}
+
+function encodeCompactPiece(
+  kind: PieceKind,
+  x: number,
+  y: number,
+  angle: number,
+  modifier?: PieceModifier | null,
+  scale?: number
+): CompactPiece {
+  const flags = encodePieceFlags(modifier, scale);
+  if (flags > 0) {
+    return [kindToIndex(kind), Math.round(x), Math.round(y), Math.round(angle * 100), flags];
+  }
+  return [kindToIndex(kind), Math.round(x), Math.round(y), Math.round(angle * 100)];
+}
+
 export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
   const st: 0 | 1 | 2 = snap.status === 'won' ? 1 : snap.status === 'lost' ? 2 : 0;
+  const islands =
+    snap.magic.islands.length > 0
+      ? snap.magic.islands.map((isl): [number, number] => [Math.round(isl.cx), Math.round(isl.topY)])
+      : undefined;
   return {
     h: Math.round(snap.heightMeters * 10) / 10,
     bh: Math.round(snap.bestHeightMeters * 10) / 10,
@@ -110,20 +162,20 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
     cy: Math.round(snap.cameraTargetY),
     hy: Math.round(snap.highestStableY),
     p: snap.placedCount,
-    s: snap.stacked.map((item) => [
-      kindToIndex(item.kind),
-      Math.round(item.x),
-      Math.round(item.y),
-      Math.round(item.angle * 100),
-    ]),
+    s: snap.stacked.map((item) =>
+      encodeCompactPiece(item.kind, item.x, item.y, item.angle, item.modifier, item.scale)
+    ),
     a: snap.active
-      ? [
-          kindToIndex(snap.active.kind),
-          Math.round(snap.active.x),
-          Math.round(snap.active.y),
-          Math.round(snap.active.angle * 100),
-        ]
+      ? encodeCompactPiece(
+          snap.active.kind,
+          snap.active.x,
+          snap.active.y,
+          snap.active.angle,
+          snap.active.modifier,
+          snap.active.scale
+        )
       : null,
+    ...(islands ? { is: islands } : {}),
     t: Date.now(),
   };
 }
@@ -136,31 +188,51 @@ export function decodeCompactSnapshot(
 ): TowerSnapshot {
   const status: RoundStatus = compact.st === 1 ? 'won' : compact.st === 2 ? 'lost' : 'playing';
   const stacked = Array.isArray(compact.s)
-    ? compact.s.map((arr, idx) => ({
-        id: idx + 1,
-        kind: indexToKind(arr[0]),
-        x: arr[1],
-        y: arr[2],
-        angle: arr[3] / 100,
-        stable: true,
-      }))
+    ? compact.s.map((arr, idx) => {
+        const { modifier, scale } = decodePieceFlags(arr[4]);
+        return {
+          id: idx + 1,
+          kind: indexToKind(arr[0]),
+          x: arr[1],
+          y: arr[2],
+          angle: arr[3] / 100,
+          stable: true,
+          modifier,
+          scale,
+        };
+      })
     : [];
 
   const active =
-    Array.isArray(compact.a) && compact.a.length === 4
-      ? {
-          id: 9999,
-          kind: indexToKind(compact.a[0]),
-          x: compact.a[1],
-          y: compact.a[2],
-          targetX: compact.a[1],
-          angle: compact.a[3] / 100,
-          rotationSteps: Math.round((compact.a[3] / 100) / (Math.PI / 2)) & 3,
-          isHardDropping: false,
-          isGrounded: false,
-          projectedLandingY: null,
-        }
+    Array.isArray(compact.a) && compact.a.length >= 4
+      ? (() => {
+          const { modifier, scale } = decodePieceFlags(compact.a[4]);
+          return {
+            id: 9999,
+            kind: indexToKind(compact.a[0]),
+            x: compact.a[1],
+            y: compact.a[2],
+            targetX: compact.a[1],
+            angle: compact.a[3] / 100,
+            rotationSteps: Math.round((compact.a[3] / 100) / (Math.PI / 2)) & 3,
+            isHardDropping: false,
+            isGrounded: false,
+            projectedLandingY: null,
+            modifier,
+            scale,
+          };
+        })()
       : null;
+
+  const islands = Array.isArray(compact.is)
+    ? compact.is.map((arr, idx) => ({
+        id: idx + 1,
+        cx: arr[0],
+        topY: arr[1],
+        w: MAGIC.islandWidth,
+        h: MAGIC.islandHeight,
+      }))
+    : [];
 
   return {
     seed: '',
@@ -184,6 +256,20 @@ export function decodeCompactSnapshot(
       direction: 1,
       strikeX: 0,
       flashAlpha: 0,
+    },
+    magic: {
+      enabled: false,
+      darkEnabled: false,
+      ready: false,
+      lightSpell: null,
+      darkSpell: null,
+      nextLineMeters: null,
+      triggeredLines: [],
+      puzzleCharge: 0,
+      puzzleChargeRequired: MAGIC.puzzleBlocksPerCharge,
+      pendingCurses: { giant: 0, noRotate: 0, ice: 0, dizzy: 0, ghost: 0, bouncy: 0 },
+      islands,
+      vines: [],
     },
     stacked,
     active,

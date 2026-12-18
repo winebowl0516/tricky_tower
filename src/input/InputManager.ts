@@ -5,6 +5,8 @@ export interface InputCallbacks {
   onRotate: (dir: -1 | 1) => void;
   onSoftDropChange: (held: boolean) => void;
   onHardDrop: () => void;
+  onCastLight: () => void;
+  onCastDark: () => void;
   onPause: () => void;
   onRestart: () => void;
   isPlaying: () => boolean;
@@ -138,6 +140,10 @@ export class InputManager {
       this.callbacks.onRotate(-1);
     } else if (code === 'Space' && !e.repeat) {
       this.callbacks.onHardDrop();
+    } else if ((code === 'KeyE' || code === 'Digit1' || code === 'ShiftLeft') && !e.repeat) {
+      this.callbacks.onCastLight();
+    } else if ((code === 'KeyC' || code === 'Digit2' || code === 'ShiftRight') && !e.repeat) {
+      this.callbacks.onCastDark();
     }
   };
 
@@ -167,6 +173,8 @@ export class InputManager {
         else if (action === 'rotateCW') this.callbacks.onRotate(1);
         else if (action === 'rotateCCW') this.callbacks.onRotate(-1);
         else if (action === 'hardDrop') this.callbacks.onHardDrop();
+        else if (action === 'castLight') this.callbacks.onCastLight();
+        else if (action === 'castDark') this.callbacks.onCastDark();
       };
 
       const onRelease = (e: Event) => {
