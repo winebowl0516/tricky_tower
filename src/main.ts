@@ -5,6 +5,7 @@ import {
   FIXED_DT,
   LIGHT_SPELL_META,
   MAX_FRAME_DT,
+  resolvePlatformChoice,
   RULES,
 } from './core/constants';
 import { createRandomSeed } from './core/rng';
@@ -13,6 +14,7 @@ import type {
   GameMode,
   HazardLevel,
   PieceKind,
+  PlatformChoice,
   PlatformType,
   TowerSnapshot,
 } from './core/types';
@@ -167,6 +169,7 @@ const lbList = getRequiredEl<HTMLUListElement>('lb-list');
 const lbTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-tab'));
 const lbHazardRow = getRequiredEl<HTMLElement>('lb-hazard-row');
 const lbHazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-hazard-pill'));
+const lbPlatformPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-platform-pill'));
 
 // 結算元素
 const resultPanel = getRequiredEl<HTMLElement>('result-panel');
@@ -225,7 +228,7 @@ const opponentViews = new Map<string, OpponentView>();
 let selectedMode: GameMode = 'race';
 let selectedRaceTarget: number = RULES.raceTargets[0];
 let selectedHazard: HazardLevel = 'normal';
-let selectedPlatform: PlatformType = 'normal';
+let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
 let showGuides = true;
 let lowFx = loadLowFx();
@@ -240,6 +243,7 @@ let lastCountdownDisplay = '';
 let mpMenuOpenDuringMatch = false;
 let currentBoard: BaseBoardId = 'race_15';
 let currentBoardHazard: HazardLevel = 'normal';
+let currentBoardPlatform: PlatformType = 'normal';
 let currentAuthUid: string | null = null;
 
 const mp = new MultiplayerManager({
@@ -321,7 +325,7 @@ const engine = new TowerEngine(
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
-    platformType: selectedPlatform,
+    platformType: 'normal',
     magicEnabled: DEBUG_MAGIC,
   }
 );
@@ -435,11 +439,13 @@ function getHazardLabel(level: HazardLevel): string {
   return '🌤️ 無干擾';
 }
 
-function getPlatformLabel(type: PlatformType): string {
+function getPlatformLabel(type: PlatformChoice): string {
   if (type === 'narrow') return '🗼 狹窄';
   if (type === 'wide') return '🏟️ 寬廣';
   if (type === 'split') return '🌉 雙島';
   if (type === 'stepped') return '🪜 階梯';
+  if (type === 'procedural') return '🏔️ 隨機地形';
+  if (type === 'random') return '🎲 隨機';
   return '🏰 標準';
 }
 
@@ -638,13 +644,14 @@ function showMenu(): void {
   clearOpponents();
   clearMpError();
 
+  const previewSeed = engine.getSeed();
   engine.setSoftDrop(false);
-  engine.reset(engine.getSeed(), {
+  engine.reset(previewSeed, {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
-    platformType: selectedPlatform,
+    platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
     magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
@@ -670,7 +677,11 @@ function showMenu(): void {
   needsIdleRedraw = true;
 }
 
-function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel): void {
+function showLeaderboard(
+  initialBoard?: BaseBoardId,
+  initialHazard?: HazardLevel,
+  initialPlatform?: PlatformType
+): void {
   screenState = 'leaderboard';
   clearMpError();
   hideAllOverlaySections();
@@ -679,7 +690,7 @@ function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel
   overlayBadge.textContent = '🏆 全球排行榜 · Top 20';
   overlayBadge.className = 'badge';
   overlayTitle.textContent = '排行榜';
-  overlaySubtitle.textContent = '依模式與地圖干擾強度分別計算排名';
+  overlaySubtitle.textContent = '依模式、干擾強度與底座形狀分別計算排名';
   overlayDesc.classList.add('hidden');
 
   leaderboardPanel.classList.remove('hidden');
@@ -687,31 +698,49 @@ function showLeaderboard(initialBoard?: BaseBoardId, initialHazard?: HazardLevel
 
   currentBoard = initialBoard ?? getBaseBoardId(selectedMode, selectedRaceTarget) ?? 'race_15';
   currentBoardHazard = initialHazard ?? selectedHazard;
-  void loadLeaderboardBoard(currentBoard, currentBoardHazard);
+  currentBoardPlatform =
+    initialPlatform ??
+    (selectedPlatform === 'random' ? engine.getSnapshot(1).platformType : selectedPlatform);
+  void loadLeaderboardBoard(currentBoard, currentBoardHazard, currentBoardPlatform);
   needsIdleRedraw = true;
 }
 
-async function loadLeaderboardBoard(boardId: BaseBoardId, hazardLevel: HazardLevel): Promise<void> {
+async function loadLeaderboardBoard(
+  boardId: BaseBoardId,
+  hazardLevel: HazardLevel,
+  platformType: PlatformType
+): Promise<void> {
   currentBoard = boardId;
   currentBoardHazard = hazardLevel;
+  currentBoardPlatform = platformType;
   const isPuzzle = boardId === 'puzzle';
   lbTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.board === boardId));
   lbHazardRow.classList.toggle('hidden', isPuzzle);
   lbHazardPills.forEach((pill) =>
     pill.classList.toggle('active', pill.dataset.lbHazard === hazardLevel)
   );
+  lbPlatformPills.forEach((pill) =>
+    pill.classList.toggle('active', pill.dataset.lbPlatform === platformType)
+  );
   lbList.innerHTML = '';
   lbStatus.textContent = '載入排行榜中…';
   lbStatus.classList.remove('hidden');
 
   try {
-    const entries = await fetchLeaderboard(boardId, isPuzzle ? 'off' : hazardLevel, 20);
-    if (currentBoard !== boardId || currentBoardHazard !== hazardLevel) return;
+    const entries = await fetchLeaderboard(boardId, isPuzzle ? 'off' : hazardLevel, platformType, 20);
+    if (
+      currentBoard !== boardId ||
+      currentBoardHazard !== hazardLevel ||
+      currentBoardPlatform !== platformType
+    ) {
+      return;
+    }
 
     if (entries.length === 0) {
+      const platLabel = getPlatformLabel(platformType);
       const label = isPuzzle
-        ? getBoardMeta(boardId).label
-        : `${getBoardMeta(boardId).label} · ${getHazardLabel(hazardLevel)}`;
+        ? `${getBoardMeta(boardId).label} · ${platLabel}`
+        : `${getBoardMeta(boardId).label} · ${getHazardLabel(hazardLevel)} · ${platLabel}`;
       lbStatus.textContent = `「${label}」還沒有紀錄，快來當第一名！`;
       return;
     }
@@ -719,7 +748,13 @@ async function loadLeaderboardBoard(boardId: BaseBoardId, hazardLevel: HazardLev
     lbStatus.classList.add('hidden');
     renderLeaderboardEntries(entries, boardId);
   } catch {
-    if (currentBoard !== boardId || currentBoardHazard !== hazardLevel) return;
+    if (
+      currentBoard !== boardId ||
+      currentBoardHazard !== hazardLevel ||
+      currentBoardPlatform !== platformType
+    ) {
+      return;
+    }
     lbStatus.textContent = '讀取排行榜失敗，請稍後再試。';
   }
 }
@@ -798,7 +833,7 @@ function showMpRoom(room: RoomData): void {
   const isRotate = room.rotateModes ?? true;
   const targetTrophies = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const roomHazard: HazardLevel = room.hazardLevel ?? 'normal';
-  const roomPlatform: PlatformType = room.platformType ?? 'normal';
+  const roomPlatform: PlatformChoice = room.platformType ?? 'normal';
   const roomMagic = room.magicEnabled !== false;
   const isPuzzleOnly = !isRotate && room.mode === 'puzzle';
   if (isHost) {
@@ -907,22 +942,38 @@ function toggleMpMatchMenu(): void {
 function getSubmittableScore(
   status: 'won' | 'lost',
   snap: TowerSnapshot
-): { boardId: BaseBoardId; hazardLevel: HazardLevel; value: number } | null {
-  // 為維持排行榜公平性，僅標準底座且未開啟魔法計入全球排行榜
-  if (snap.platformType !== 'normal' || snap.magic.enabled) return null;
+): {
+  boardId: BaseBoardId;
+  hazardLevel: HazardLevel;
+  platformType: PlatformType;
+  value: number;
+} | null {
+  // 未開啟魔法的成績皆可依「模式 × 干擾強度 × 實際底座」計入全球排行榜
+  if (snap.magic.enabled) return null;
 
   if (snap.mode === 'race' && status === 'won') {
     return {
       boardId: getBaseBoardId('race', snap.raceTargetMeters) ?? 'race_15',
       hazardLevel: snap.hazardLevel,
+      platformType: snap.platformType,
       value: snap.elapsedSeconds,
     };
   }
   if (snap.mode === 'survival' && snap.bestHeightMeters > 0) {
-    return { boardId: 'survival', hazardLevel: snap.hazardLevel, value: snap.bestHeightMeters };
+    return {
+      boardId: 'survival',
+      hazardLevel: snap.hazardLevel,
+      platformType: snap.platformType,
+      value: snap.bestHeightMeters,
+    };
   }
   if (snap.mode === 'puzzle' && snap.puzzleScore > 0) {
-    return { boardId: 'puzzle', hazardLevel: 'off', value: snap.puzzleScore };
+    return {
+      boardId: 'puzzle',
+      hazardLevel: 'off',
+      platformType: snap.platformType,
+      value: snap.puzzleScore,
+    };
   }
   return null;
 }
@@ -934,7 +985,12 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   if (mp.isInRoom()) {
     mp.publishSnapshot(snap, true);
     if (scorePayload) {
-      void submitScore(scorePayload.boardId, scorePayload.hazardLevel, scorePayload.value);
+      void submitScore(
+        scorePayload.boardId,
+        scorePayload.hazardLevel,
+        scorePayload.value,
+        scorePayload.platformType
+      );
     }
     if (status === 'won') {
       void mp.claimVictory();
@@ -1001,24 +1057,28 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
 
   if (scorePayload) {
-    void submitScore(scorePayload.boardId, scorePayload.hazardLevel, scorePayload.value).then(
-      (res) => {
-        if (screenState !== 'result') return;
-        const boardLabel =
-          scorePayload.boardId === 'puzzle'
-            ? getBoardMeta(scorePayload.boardId).label
-            : `${getBoardMeta(scorePayload.boardId).label} · ${getHazardLabel(scorePayload.hazardLevel)}`;
-        if (res.status === 'uploaded') {
-          resultLbNote.textContent = `🌐 已更新「${boardLabel}」全球榜！`;
-          resultLbNote.classList.remove('hidden');
-        } else if (res.status === 'guest') {
-          resultLbNote.textContent = '登入 Google 即可將成績登上全球排行榜';
-          resultLbNote.classList.remove('hidden');
-        }
+    void submitScore(
+      scorePayload.boardId,
+      scorePayload.hazardLevel,
+      scorePayload.value,
+      scorePayload.platformType
+    ).then((res) => {
+      if (screenState !== 'result') return;
+      const platLabel = getPlatformLabel(scorePayload.platformType);
+      const boardLabel =
+        scorePayload.boardId === 'puzzle'
+          ? `${getBoardMeta(scorePayload.boardId).label} · ${platLabel}`
+          : `${getBoardMeta(scorePayload.boardId).label} · ${getHazardLabel(scorePayload.hazardLevel)} · ${platLabel}`;
+      if (res.status === 'uploaded') {
+        resultLbNote.textContent = `🌐 已更新「${boardLabel}」全球榜！`;
+        resultLbNote.classList.remove('hidden');
+      } else if (res.status === 'guest') {
+        resultLbNote.textContent = '登入 Google 即可將成績登上全球排行榜';
+        resultLbNote.classList.remove('hidden');
       }
-    );
-  } else if (snap.platformType !== 'normal' && snap.mode !== 'endless') {
-    resultLbNote.textContent = `已使用「${getPlatformLabel(snap.platformType)}」底座（僅標準底座計入全球榜）`;
+    });
+  } else if (snap.magic.enabled && snap.mode !== 'endless') {
+    resultLbNote.textContent = '本局已開啟魔法（不計入全球排行榜）';
     resultLbNote.classList.remove('hidden');
   }
 
@@ -1193,12 +1253,16 @@ function handleRoomUpdate(room: RoomData | null): void {
     btnRestart.classList.add('hidden');
     overlay.classList.add('hidden');
 
+    const roundPlatform =
+      room.activePlatformType ??
+      resolvePlatformChoice(room.platformType ?? 'normal', room.seed, String(room.roundId || 0));
+
     engine.reset(room.seed, {
       mode: room.mode,
       raceTargetMeters: room.raceTargetMeters,
       maxLives: RULES.survivalLives,
       hazardLevel: room.hazardLevel ?? 'normal',
-      platformType: room.platformType ?? 'normal',
+      platformType: roundPlatform,
       magicEnabled: room.magicEnabled !== false,
     });
     // 開賽先推送一次初始快照
@@ -1325,11 +1389,15 @@ function syncOpponents(room: RoomData): void {
     // 僅在收到新快照時才重繪迷你畫布（約 9Hz），超級省效能
     if (compact.t !== view.lastTimestamp) {
       view.lastTimestamp = compact.t;
+      const oppPlatform =
+        room.activePlatformType ??
+        resolvePlatformChoice(room.platformType ?? 'normal', room.seed, String(room.roundId || 0));
       const decoded = decodeCompactSnapshot(
         compact,
         room.mode,
         room.raceTargetMeters,
-        room.platformType ?? 'normal'
+        oppPlatform,
+        room.seed
       );
       view.renderer.render(decoded, 0, { showGuides: false, lowFx: true, compact: true });
     }
@@ -1346,7 +1414,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
-    platformType: selectedPlatform,
+    platformType: resolvePlatformChoice(selectedPlatform, nextSeed),
     magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
@@ -1380,10 +1448,11 @@ function syncHud(): void {
   const inMp = mp.isInRoom();
   const room = mp.getCurrentRoom();
 
+  const platSuffix = snap.platformType !== 'normal' ? ` · ${getPlatformLabel(snap.platformType)}` : '';
   hudModeBadge.textContent =
     inMp && room
-      ? `R${room.roundId || 1} · ${getModeBadgeText(snap.mode, snap.raceTargetMeters)}`
-      : getModeBadgeText(snap.mode, snap.raceTargetMeters);
+      ? `R${room.roundId || 1} · ${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`
+      : `${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`;
   hudSeedLabel.textContent = inMp ? '房號' : '種子';
   hudSeed.textContent = inMp && room ? room.code : snap.seed;
   hudPlaced.textContent = String(snap.placedCount);
@@ -1550,12 +1619,13 @@ function syncMagicHud(snap: TowerSnapshot): void {
 }
 
 function previewSelectedMode(): void {
-  engine.reset(engine.getSeed(), {
+  const previewSeed = engine.getSeed();
+  engine.reset(previewSeed, {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
     hazardLevel: selectedHazard,
-    platformType: selectedPlatform,
+    platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
     magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
@@ -1607,7 +1677,7 @@ hazardPills.forEach((pill) => {
 
 platformPills.forEach((pill) => {
   pill.addEventListener('click', () => {
-    const plat = pill.dataset.platform as PlatformType | undefined;
+    const plat = pill.dataset.platform as PlatformChoice | undefined;
     if (!plat || plat === selectedPlatform) return;
     selectedPlatform = plat;
     previewSelectedMode();
@@ -1688,7 +1758,7 @@ mpHazardPills.forEach((pill) => {
 
 mpPlatformPills.forEach((pill) => {
   pill.addEventListener('click', () => {
-    const plat = pill.dataset.mpPlatform as PlatformType | undefined;
+    const plat = pill.dataset.mpPlatform as PlatformChoice | undefined;
     const room = mp.getCurrentRoom();
     if (!plat || !room || (room.platformType ?? 'normal') === plat) return;
     void mp.updateRoomConfig(
@@ -1751,7 +1821,7 @@ lbTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const boardId = tab.dataset.board as BaseBoardId | undefined;
     if (!boardId || boardId === currentBoard) return;
-    void loadLeaderboardBoard(boardId, currentBoardHazard);
+    void loadLeaderboardBoard(boardId, currentBoardHazard, currentBoardPlatform);
   });
 });
 
@@ -1759,7 +1829,15 @@ lbHazardPills.forEach((pill) => {
   pill.addEventListener('click', () => {
     const level = pill.dataset.lbHazard as HazardLevel | undefined;
     if (!level || level === currentBoardHazard) return;
-    void loadLeaderboardBoard(currentBoard, level);
+    void loadLeaderboardBoard(currentBoard, level, currentBoardPlatform);
+  });
+});
+
+lbPlatformPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const plat = pill.dataset.lbPlatform as PlatformType | undefined;
+    if (!plat || plat === currentBoardPlatform) return;
+    void loadLeaderboardBoard(currentBoard, currentBoardHazard, plat);
   });
 });
 
@@ -1811,7 +1889,7 @@ onAuthChange((user) => {
     authUser.classList.add('hidden');
   }
   if (screenState === 'leaderboard') {
-    void loadLeaderboardBoard(currentBoard, currentBoardHazard);
+    void loadLeaderboardBoard(currentBoard, currentBoardHazard, currentBoardPlatform);
   }
 });
 

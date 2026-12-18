@@ -3,13 +3,13 @@ import {
   BLOCK_SIZE,
   CONTROL,
   DROP_FAIL_Y,
+  getPlatformSegments,
   HALF_BLOCK,
   HAZARDS,
   MAGIC,
   PHYSICS,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
-  PLATFORM_SHAPES,
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
@@ -26,6 +26,7 @@ import type {
   PieceKind,
   PieceModifier,
   PieceSnapshot,
+  PlatformSegment,
   PlatformType,
   RoundEndReason,
   RoundStatus,
@@ -115,6 +116,7 @@ export class TowerEngine {
   private readonly engine: Matter.Engine;
   private readonly world: Matter.World;
   private platformBodies: Matter.Body[] = [];
+  private platformSegments: PlatformSegment[] = [];
   /** 垂直落地探測剛體（精確尺寸，避免嵌入下方方塊才觸發釋放） */
   private readonly probeExact: Matter.Body[];
   /** 水平側滑探測剛體（微縮 1.4px，允許緊貼高塔側面滑下不卡住） */
@@ -286,9 +288,10 @@ export class TowerEngine {
     this.droppedCount = 0;
     this.lastAnnouncedBest = 0;
 
+    let platformChanged = false;
     if (newConfig) {
       const nextPlatform = newConfig.platformType ?? this.config.platformType;
-      const platformChanged = nextPlatform !== this.config.platformType;
+      platformChanged = nextPlatform !== this.config.platformType;
       this.config = {
         mode: newConfig.mode ?? this.config.mode,
         raceTargetMeters: newConfig.raceTargetMeters ?? this.config.raceTargetMeters,
@@ -297,14 +300,16 @@ export class TowerEngine {
         platformType: nextPlatform,
         magicEnabled: newConfig.magicEnabled ?? this.config.magicEnabled,
       };
-      if (platformChanged) {
-        this.rebuildPlatform(this.config.platformType);
-      }
     }
     this.lives = this.config.maxLives;
 
+    const prevSeed = this.seed;
     if (newSeed !== undefined) {
       this.seed = newSeed.trim().length > 0 ? newSeed.trim().toUpperCase() : createRandomSeed();
+    }
+    const seedChanged = this.seed !== prevSeed;
+    if (platformChanged || (this.config.platformType === 'procedural' && seedChanged)) {
+      this.rebuildPlatform(this.config.platformType);
     }
     this.bag = new PieceBag(this.seed);
     this.hazardRng = new SeededRng(`${this.seed}_HAZARD`);
@@ -548,6 +553,7 @@ export class TowerEngine {
       endReason: this.endReason,
       hazardLevel: this.config.hazardLevel,
       platformType: this.config.platformType,
+      platformSegments: this.platformSegments,
       hazard: this.getHazardSnapshot(),
       magic: this.getMagicSnapshot(),
       stacked: stackedSnapshots,
@@ -1340,7 +1346,8 @@ export class TowerEngine {
     for (const body of this.platformBodies) {
       Matter.Composite.remove(this.world, body);
     }
-    const segments = PLATFORM_SHAPES[type] ?? PLATFORM_SHAPES.normal;
+    const segments = getPlatformSegments(type, this.seed);
+    this.platformSegments = segments;
     this.platformBodies = segments.map((seg, idx) =>
       Matter.Bodies.rectangle(seg.cx, seg.topY + seg.h / 2, seg.w, seg.h, {
         isStatic: true,

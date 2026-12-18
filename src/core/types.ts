@@ -7,8 +7,14 @@ export type GameMode = 'race' | 'survival' | 'puzzle' | 'endless';
 /** 地圖環境干擾強度 */
 export type HazardLevel = 'off' | 'normal' | 'chaos';
 
-/** 城堡底座形狀（物理與渲染共用幾何定義） */
-export type PlatformType = 'normal' | 'narrow' | 'wide' | 'split' | 'stepped';
+/** 5 種固定城堡底座形狀 */
+export type FixedPlatformType = 'normal' | 'narrow' | 'wide' | 'split' | 'stepped';
+
+/** 單局實際使用的底座形狀（含依種子程序化生成的隨機地形） */
+export type PlatformType = FixedPlatformType | 'procedural';
+
+/** 選單／房間可選的底座設定（random 代表每局從 5 種固定底座中隨機抽取） */
+export type PlatformChoice = PlatformType | 'random';
 
 /** 單一底座區塊（世界座標，以頂面中心 (topCenterX, topY) 定義） */
 export interface PlatformSegment {
@@ -114,7 +120,7 @@ export interface GameConfig {
   maxLives: number;
   /** 地圖環境干擾強度 */
   hazardLevel: HazardLevel;
-  /** 底座形狀 */
+  /** 本局實際底座形狀 */
   platformType: PlatformType;
   /** 是否啟用黑白魔法系統（僅多人對戰或 debug 測試開啟） */
   magicEnabled?: boolean;
@@ -197,8 +203,10 @@ export interface TowerSnapshot {
   endReason: RoundEndReason;
   /** 地圖干擾強度 */
   hazardLevel: HazardLevel;
-  /** 底座形狀 */
+  /** 本局實際底座形狀 */
   platformType: PlatformType;
+  /** 本局實際底座幾何區塊（物理與渲染共用，支援程序化隨機地形） */
+  platformSegments: PlatformSegment[];
   /** 目前地圖干擾事件狀態 */
   hazard: HazardSnapshot;
   /** 目前魔法系統狀態（未啟用時 enabled 為 false） */

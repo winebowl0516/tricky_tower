@@ -1,5 +1,5 @@
 import { get, limitToFirst, limitToLast, orderByChild, query, ref, set } from 'firebase/database';
-import type { GameMode, HazardLevel } from '../core/types';
+import type { GameMode, HazardLevel, PlatformType } from '../core/types';
 import { auth, db, isGoogleUser } from './firebase';
 
 export type BaseBoardId = 'race_15' | 'race_25' | 'race_40' | 'survival' | 'puzzle';
@@ -44,12 +44,18 @@ export function getBoardMeta(baseId: BaseBoardId): BoardMeta {
 
 /**
  * 組合 Firebase Realtime Database 中的榜單 key。
- * 益智模式沒有自然災害，一律固定使用 `puzzle`。
- * 其餘模式在無干擾（off）時沿用原始 baseId，標準／狂暴分別為 `${baseId}_normal` 與 `${baseId}_chaos`。
+ * - 益智模式沒有自然災害，一律省略干擾強度後綴。
+ * - 其餘模式在無干擾（off）時省略後綴，標準／狂暴分別加上 `_normal` / `_chaos`。
+ * - 標準底座（normal）沿用既有 key 以完整保留舊紀錄；其餘底座加上 `_p_${platformType}`。
  */
-export function getBoardKey(baseId: BaseBoardId, hazardLevel: HazardLevel): string {
-  if (baseId === 'puzzle' || hazardLevel === 'off') return baseId;
-  return `${baseId}_${hazardLevel}`;
+export function getBoardKey(
+  baseId: BaseBoardId,
+  hazardLevel: HazardLevel,
+  platformType: PlatformType = 'normal'
+): string {
+  const modeKey = baseId === 'puzzle' || hazardLevel === 'off' ? baseId : `${baseId}_${hazardLevel}`;
+  if (platformType === 'normal') return modeKey;
+  return `${modeKey}_p_${platformType}`;
 }
 
 export type SubmitScoreResult =
@@ -59,12 +65,13 @@ export type SubmitScoreResult =
   | { status: 'error' };
 
 /**
- * 將成績上傳至對應「模式 × 干擾強度」的全球排行榜（僅限 Google 登入使用者，且刷新個人雲端紀錄時才寫入）。
+ * 將成績上傳至對應「模式 × 干擾強度 × 底座」的全球排行榜（僅限 Google 登入使用者，且刷新個人雲端紀錄時才寫入）。
  */
 export async function submitScore(
   baseId: BaseBoardId,
   hazardLevel: HazardLevel,
-  rawValue: number
+  rawValue: number,
+  platformType: PlatformType = 'normal'
 ): Promise<SubmitScoreResult> {
   const user = auth.currentUser;
   if (!isGoogleUser(user)) {
@@ -75,7 +82,7 @@ export async function submitScore(
   }
 
   const meta = getBoardMeta(baseId);
-  const boardKey = getBoardKey(baseId, hazardLevel);
+  const boardKey = getBoardKey(baseId, hazardLevel, platformType);
   const value = baseId === 'puzzle' ? Math.round(rawValue) : Math.round(rawValue * 100) / 100;
   const entryRef = ref(db, `leaderboards/${boardKey}/${user.uid}`);
 
@@ -106,14 +113,15 @@ export async function submitScore(
   }
 }
 
-/** 讀取指定「模式 × 干擾強度」排行榜前 N 名（已依規則排序完成） */
+/** 讀取指定「模式 × 干擾強度 × 底座」排行榜前 N 名（已依規則排序完成） */
 export async function fetchLeaderboard(
   baseId: BaseBoardId,
   hazardLevel: HazardLevel,
+  platformType: PlatformType = 'normal',
   limit = 20
 ): Promise<LeaderboardEntry[]> {
   const meta = getBoardMeta(baseId);
-  const boardKey = getBoardKey(baseId, hazardLevel);
+  const boardKey = getBoardKey(baseId, hazardLevel, platformType);
   const boardRef = ref(db, `leaderboards/${boardKey}`);
   const q = query(
     boardRef,

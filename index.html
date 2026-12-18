@@ -192,6 +192,8 @@
                 <button class="platform-pill" data-platform="wide" type="button">🏟️ 寬廣</button>
                 <button class="platform-pill" data-platform="split" type="button">🌉 雙島</button>
                 <button class="platform-pill" data-platform="stepped" type="button">🪜 階梯</button>
+                <button class="platform-pill" data-platform="procedural" type="button" title="依種子程序化生成獨特地形">🏔️ 隨機地形</button>
+                <button class="platform-pill" data-platform="random" type="button" title="每局從 5 種固定底座中隨機抽取">🎲 隨機</button>
               </div>
             </div>
 
@@ -251,6 +253,8 @@
                 <button class="mp-platform-pill" data-mp-platform="wide" type="button">🏟️ 寬廣</button>
                 <button class="mp-platform-pill" data-mp-platform="split" type="button">🌉 雙島</button>
                 <button class="mp-platform-pill" data-mp-platform="stepped" type="button">🪜 階梯</button>
+                <button class="mp-platform-pill" data-mp-platform="procedural" type="button" title="每回合依種子程序化生成獨特地形">🏔️ 隨機地形</button>
+                <button class="mp-platform-pill" data-mp-platform="random" type="button" title="每回合從 5 種固定底座中隨機抽取">🎲 隨機</button>
               </div>
               <div class="race-pills mp-race-pills" title="開啟後越過每 4m 能量線可施放白／黑魔法（益智模式停用黑魔法）">
                 <button class="mp-magic-pill active" data-mp-magic="on" type="button">🪄 魔法開啟</button>
@@ -281,6 +285,14 @@
               <button class="lb-hazard-pill" data-lb-hazard="off" type="button">🌤️ 無干擾</button>
               <button class="lb-hazard-pill active" data-lb-hazard="normal" type="button">🌪️ 標準</button>
               <button class="lb-hazard-pill" data-lb-hazard="chaos" type="button">⛈️ 狂暴</button>
+            </div>
+            <div id="lb-platform-row" class="race-pills lb-platform-pills" role="tablist" aria-label="底座形狀篩選">
+              <button class="lb-platform-pill active" data-lb-platform="normal" type="button">🏰 標準</button>
+              <button class="lb-platform-pill" data-lb-platform="narrow" type="button">🗼 狹窄</button>
+              <button class="lb-platform-pill" data-lb-platform="wide" type="button">🏟️ 寬廣</button>
+              <button class="lb-platform-pill" data-lb-platform="split" type="button">🌉 雙島</button>
+              <button class="lb-platform-pill" data-lb-platform="stepped" type="button">🪜 階梯</button>
+              <button class="lb-platform-pill" data-lb-platform="procedural" type="button">🏔️ 隨機地形</button>
             </div>
             <div id="lb-status" class="lb-status hidden">載入排行榜中…</div>
             <ul id="lb-list" class="player-list lb-list"></ul>

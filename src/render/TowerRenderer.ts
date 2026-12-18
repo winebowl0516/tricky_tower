@@ -6,7 +6,6 @@ import {
   PIECE_PALETTES,
   PIXELS_PER_METER,
   PLATFORM_HALF_WIDTH,
-  PLATFORM_SHAPES,
   PLATFORM_WIDTH,
 } from '../core/constants';
 import { getPieceLocalBounds, PIECE_CELLS } from '../core/pieces';
@@ -14,7 +13,7 @@ import type {
   FloatingIslandSnapshot,
   PieceKind,
   PieceModifier,
-  PlatformType,
+  PlatformSegment,
   TowerSnapshot,
   VineLinkSnapshot,
 } from '../core/types';
@@ -247,10 +246,10 @@ export class TowerRenderer {
     // 4. 低處柔和海面
     this.drawOcean(ctx);
 
-    // 5. 城堡石造底座（依 platformType 繪製 1~2 塊）
+    // 5. 城堡石造底座（依 platformSegments 繪製固定或程序化隨機地形）
     this.drawPlatform(
       ctx,
-      snapshot.platformType,
+      snapshot.platformSegments,
       options.showGuides && !isCompact,
       snapshot.towerCenterOfMassX
     );
@@ -557,11 +556,10 @@ export class TowerRenderer {
 
   private drawPlatform(
     ctx: CanvasRenderingContext2D,
-    platformType: PlatformType,
+    segments: readonly PlatformSegment[],
     showGuides: boolean,
     centerOfMassX: number | null
   ): void {
-    const segments = PLATFORM_SHAPES[platformType] ?? PLATFORM_SHAPES.normal;
     let minLeft = Infinity;
     let maxRight = -Infinity;
 

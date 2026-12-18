@@ -13,7 +13,7 @@
 ## 2. 專案結構
 - `src/core/`：完全獨立於 DOM 與 Canvas 的核心模擬。
   - `TowerEngine.ts`：物理步進、操控、勝負規則、天氣干擾與黑白魔法邏輯。
-  - `constants.ts` / `types.ts` / `pieces.ts` / `rng.ts`：平衡數值、型別、合併碰撞盒與可重現亂數（方塊用 `seed`、天氣用 `seed + '_HAZARD'`、魔法用 `seed + '_MAGIC'`）。
+  - `constants.ts` / `types.ts` / `pieces.ts` / `rng.ts`：平衡數值、型別、合併碰撞盒、程序化地形生成（`getPlatformSegments`）與可重現亂數（方塊用 `seed`、天氣用 `seed + '_HAZARD'`、魔法用 `seed + '_MAGIC'`、隨機地形用 `seed + '_MAP'`、隨機底座抽取用 `seed + '_PLAT_'`）。
 - `src/render/TowerRenderer.ts`：主畫布與對手迷你畫布共用渲染器（`compact: true` 時自動套用省效能模式）。
 - `src/net/`：Firebase 初始化（`firebase.ts`）、多人房間與事件同步（`MultiplayerManager.ts`）、壓縮快照編解碼（`types.ts`）、全球排行榜（`leaderboard.ts`）。
 - `src/input/InputManager.ts`：DAS/ARR 鍵盤與觸控輸入。
@@ -33,7 +33,7 @@
 ## 4. 遊戲規則與同步約定
 - **魔法開放範圍**：僅多人對戰開啟（房主於等待室切換，預設開）；單人練習維持純物理。
 - **模式例外**：益智模式（`puzzle`）停用自然災害與黑魔法，並改為每放置 `4` 塊充能 1 次白魔法（競速／生存為每 `4m` 一次性高度能量線）。生存模式（`survival`）且未滿血時，白魔法抽池才加入「回血」。
-- **全球排行榜**：僅「標準底座（`normal`）」且「未開啟魔法（`!snap.magic.enabled`）」的 Google 登入成績可上傳。
+- **全球排行榜**：所有未開啟魔法（`!snap.magic.enabled`）的 Google 登入成績皆可依「模式 × 干擾強度 × 實際底座」上傳（含 5 種固定底座與 `procedural` 隨機地形專屬榜；選 `random` 抽中固定底座時自動歸入該底座榜）。`normal` 底座沿用既有 key 保留舊紀錄，其餘底座附加 `_p_${platformType}`。
 - **`CompactPiece` 第 5 欄 `flags` 位元**：bit 0–2 詞綴（`1=vine, 2=rock, 3=ice, 4=bouncy`）、bit 3 巨型化（`8`）、bit 4 藤蔓融合外觀（`16`）。浮島座標透過 `CompactSnapshot.is`（`[cx, topY][]`）同步。
 - **Firebase 規則部署**：`.github/workflows/deploy.yml` **只部署前端 `dist/` 至 GitHub Pages**，不會自動更新資料庫規則。修改 `database.rules.json` 後，必須手動同步至 Firebase Console（專案 `tricky-tower-a5e6c` → Realtime Database → 規則）。
 

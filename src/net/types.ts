@@ -1,10 +1,11 @@
-import { MAGIC, RULES } from '../core/constants';
+import { getPlatformSegments, MAGIC, RULES } from '../core/constants';
 import type {
   DarkSpellKind,
   GameMode,
   HazardLevel,
   PieceKind,
   PieceModifier,
+  PlatformChoice,
   PlatformType,
   RoundStatus,
   TowerSnapshot,
@@ -71,7 +72,10 @@ export interface RoomData {
   mode: MultiplayerMode;
   raceTargetMeters: number;
   hazardLevel?: HazardLevel;
-  platformType?: PlatformType;
+  /** 房主選擇的底座設定（含 random 隨機抽取與 procedural 程序化地形） */
+  platformType?: PlatformChoice;
+  /** 本回合實際使用的底座形狀（開賽時由房主依種子解析寫入，全房同步） */
+  activePlatformType?: PlatformType;
   /** 是否啟用黑白魔法系統（預設 true） */
   magicEnabled?: boolean;
   /** 是否為錦標賽三模式輪換（競速 → 生存 → 益智） */
@@ -203,7 +207,8 @@ export function decodeCompactSnapshot(
   compact: CompactSnapshot,
   mode: MultiplayerMode,
   raceTargetMeters: number,
-  platformType: PlatformType = 'normal'
+  platformType: PlatformType = 'normal',
+  seed = ''
 ): TowerSnapshot {
   const status: RoundStatus = compact.st === 1 ? 'won' : compact.st === 2 ? 'lost' : 'playing';
   const stacked = Array.isArray(compact.s)
@@ -269,6 +274,7 @@ export function decodeCompactSnapshot(
     endReason: null,
     hazardLevel: 'off',
     platformType,
+    platformSegments: getPlatformSegments(platformType, seed),
     hazard: {
       kind: null,
       phase: 'none',

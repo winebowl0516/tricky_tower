@@ -10,9 +10,9 @@ import {
   update,
   type Unsubscribe,
 } from 'firebase/database';
-import { RULES } from '../core/constants';
+import { resolvePlatformChoice, RULES } from '../core/constants';
 import { createRandomSeed } from '../core/rng';
-import type { DarkSpellKind, HazardLevel, PlatformType, TowerSnapshot } from '../core/types';
+import type { DarkSpellKind, HazardLevel, PlatformChoice, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
 import {
   encodeCompactSnapshot,
@@ -114,7 +114,7 @@ export class MultiplayerManager {
     hazardLevel: HazardLevel = 'normal',
     rotateModes = true,
     targetTrophies = DEFAULT_TARGET_TROPHIES,
-    platformType: PlatformType = 'normal',
+    platformType: PlatformChoice = 'normal',
     magicEnabled = true
   ): Promise<boolean> {
     try {
@@ -223,7 +223,7 @@ export class MultiplayerManager {
     hazardLevel?: HazardLevel,
     rotateModes?: boolean,
     targetTrophies?: number,
-    platformType?: PlatformType,
+    platformType?: PlatformChoice,
     magicEnabled?: boolean
   ): Promise<void> {
     if (!this.isHost() || !this.currentCode) return;
@@ -274,11 +274,19 @@ export class MultiplayerManager {
       this.lastPublishedStatus = null;
       this.lastPublishedLives = -1;
 
+      const nextSeed = createRandomSeed();
+      const nextPlatform = resolvePlatformChoice(
+        room.platformType ?? 'normal',
+        nextSeed,
+        String(nextRoundId)
+      );
+
       await update(ref(db, `rooms/${this.currentCode}`), {
         status: 'playing',
         mode: nextMode,
         raceTargetMeters: nextTarget,
-        seed: createRandomSeed(),
+        activePlatformType: nextPlatform,
+        seed: nextSeed,
         startAt: this.getServerNow() + COUNTDOWN_MS,
         roundId: nextRoundId,
         trophies: nextTrophies,
@@ -310,6 +318,7 @@ export class MultiplayerManager {
       await update(ref(db, `rooms/${this.currentCode}`), {
         status: 'waiting',
         startAt: 0,
+        activePlatformType: null,
         trophies: nextTrophies,
         winnerId: null,
         winnerName: null,

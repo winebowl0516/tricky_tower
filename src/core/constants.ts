@@ -1,8 +1,11 @@
+import { SeededRng } from './rng';
 import type {
   DarkSpellKind,
+  FixedPlatformType,
   LightSpellKind,
   PieceKind,
   PieceModifier,
+  PlatformChoice,
   PlatformSegment,
   PlatformType,
 } from './types';
@@ -21,11 +24,20 @@ export const PLATFORM_WIDTH = BLOCK_SIZE * 6;
 export const PLATFORM_HALF_WIDTH = PLATFORM_WIDTH / 2;
 export const PLATFORM_HEIGHT = 76;
 
+/** 5 種固定底座列表（供「隨機」模式抽取與排行榜篩選使用） */
+export const FIXED_PLATFORMS: readonly FixedPlatformType[] = [
+  'normal',
+  'narrow',
+  'wide',
+  'split',
+  'stepped',
+];
+
 /**
- * 5 種底座形狀的共用幾何定義（Matter.js 靜態剛體與 Canvas 渲染完全一致）。
+ * 5 種固定底座形狀的共用幾何定義（Matter.js 靜態剛體與 Canvas 渲染完全一致）。
  * 所有區塊皆以 (cx, topY, w, h) 表示，topY = 0 為基準頂面。
  */
-export const PLATFORM_SHAPES: Record<PlatformType, readonly PlatformSegment[]> = {
+export const PLATFORM_SHAPES: Record<FixedPlatformType, readonly PlatformSegment[]> = {
   // 標準：6 格平整平台
   normal: [{ cx: 0, topY: 0, w: BLOCK_SIZE * 6, h: PLATFORM_HEIGHT }],
   // 狹窄：4 格平整平台（高難度重心平衡）
@@ -37,12 +49,92 @@ export const PLATFORM_SHAPES: Record<PlatformType, readonly PlatformSegment[]> =
     { cx: -BLOCK_SIZE * 2.0, topY: 0, w: BLOCK_SIZE * 2.5, h: PLATFORM_HEIGHT },
     { cx: BLOCK_SIZE * 2.0, topY: 0, w: BLOCK_SIZE * 2.5, h: PLATFORM_HEIGHT },
   ],
-  // 階梯：左 3 格高半格（其實用 1 格落差剛好吻合四格方塊！），右 3 格在基準面
+  // 階梯：左 3 格高 1 格（吻合四格方塊），右 3 格在基準面
   stepped: [
     { cx: -BLOCK_SIZE * 1.5, topY: -BLOCK_SIZE, w: BLOCK_SIZE * 3, h: PLATFORM_HEIGHT + BLOCK_SIZE },
     { cx: BLOCK_SIZE * 1.5, topY: 0, w: BLOCK_SIZE * 3, h: PLATFORM_HEIGHT },
   ],
 };
+
+/** 依種子從 5 種固定底座中隨機抽取一種（相同種子與局數結果完全一致） */
+export function resolvePlatformChoice(choice: PlatformChoice, seed: string, salt = ''): PlatformType {
+  if (choice !== 'random') return choice;
+  const rng = new SeededRng(`${seed.trim().toUpperCase()}_PLAT_${salt}`);
+  return FIXED_PLATFORMS[Math.floor(rng.next() * FIXED_PLATFORMS.length)];
+}
+
+/** 依據底座類型與種子取得本局的底座幾何區塊（procedural 會以獨立種子程序化生成） */
+export function getPlatformSegments(type: PlatformType, seed = ''): PlatformSegment[] {
+  if (type !== 'procedural') {
+    const base = PLATFORM_SHAPES[type] ?? PLATFORM_SHAPES.normal;
+    return base.map((seg) => ({ ...seg }));
+  }
+
+  const rng = new SeededRng(`${seed.trim().toUpperCase()}_MAP`);
+  const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rng.next() * arr.length)];
+  const template = Math.floor(rng.next() * 4);
+  const raw: { cxGrid: number; topGrid: number; wGrid: number }[] = [];
+
+  if (template === 0) {
+    // 1. 雙峰裂谷：兩塊可不等寬平台＋中間裂縫，可能有 1 格落差
+    const leftW = pick([2, 2.5, 3, 3.5]);
+    const rightW = pick([2, 2.5, 3, 3.5]);
+    const gap = pick([1, 1.5, 2]);
+    const total = leftW + gap + rightW;
+    const diff = pick([-1, 0, 0, 1]);
+    raw.push({ cxGrid: -total / 2 + leftW / 2, topGrid: diff < 0 ? -1 : 0, wGrid: leftW });
+    raw.push({ cxGrid: total / 2 - rightW / 2, topGrid: diff > 0 ? -1 : 0, wGrid: rightW });
+  } else if (template === 1) {
+    // 2. 三島群島：三塊 2 格小島，中間略高或略低
+    const gap = pick([0.5, 1]);
+    const centerElev = pick([-1, 0, 1]);
+    const sideElev = centerElev === 1 ? -1 : 0;
+    raw.push({ cxGrid: -(2 + gap), topGrid: sideElev, wGrid: 2 });
+    raw.push({ cxGrid: 0, topGrid: centerElev === -1 ? -1 : 0, wGrid: 2 });
+    raw.push({ cxGrid: 2 + gap, topGrid: sideElev, wGrid: 2 });
+  } else if (template === 2) {
+    // 3. 多階梯台：3 階連續平台（高低起伏、凸起或凹槽）
+    const w1 = pick([2, 2.5]);
+    const w2 = pick([2, 3]);
+    const w3 = pick([2, 2.5]);
+    const total = w1 + w2 + w3;
+    const pattern = pick([
+      [-2, -1, 0],
+      [0, -1, -2],
+      [0, -1, 0],
+      [-1, 0, -1],
+    ] as const);
+    raw.push({ cxGrid: -total / 2 + w1 / 2, topGrid: pattern[0], wGrid: w1 });
+    raw.push({ cxGrid: -total / 2 + w1 + w2 / 2, topGrid: pattern[1], wGrid: w2 });
+    raw.push({ cxGrid: total / 2 - w3 / 2, topGrid: pattern[2], wGrid: w3 });
+  } else {
+    // 4. 主島＋側翼：中間寬主島搭配左或右側（或雙側）懸浮側翼
+    const mainW = pick([3.5, 4]);
+    const wingW = pick([1.5, 2]);
+    const gap = pick([1, 1.5]);
+    const side = pick([-1, 1, 0] as const);
+    const wingElev = pick([-1, 0]);
+    raw.push({ cxGrid: 0, topGrid: 0, wGrid: mainW });
+    if (side === -1 || side === 0) {
+      raw.push({ cxGrid: -(mainW / 2 + gap + wingW / 2), topGrid: wingElev, wGrid: wingW });
+    }
+    if (side === 1 || side === 0) {
+      raw.push({ cxGrid: mainW / 2 + gap + wingW / 2, topGrid: wingElev, wGrid: wingW });
+    }
+  }
+
+  // 確保至少有一塊的 topY === 0（往上為負）
+  const lowestTop = Math.max(...raw.map((r) => r.topGrid));
+  return raw.map((r) => {
+    const topY = (r.topGrid - lowestTop) * BLOCK_SIZE;
+    return {
+      cx: Math.round(r.cxGrid * 2) * HALF_BLOCK,
+      topY,
+      w: Math.round(r.wGrid * 2) * HALF_BLOCK,
+      h: PLATFORM_HEIGHT - topY,
+    };
+  });
+}
 
 /** 操控方塊的水平移動邊界 */
 export const PLAYFIELD_HALF_WIDTH = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.5;
