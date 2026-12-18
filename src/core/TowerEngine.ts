@@ -687,8 +687,8 @@ export class TowerEngine {
       piece.angle += diffAngle * rAlpha;
     }
 
-    // 2.5 防穿模推出：若下方動態方塊（例如彈力氣球或倒塌方塊）在物理步進中撞進空中方塊，立刻向上推出
-    this.depenetrateActivePiece();
+    // 2.5 防穿模推出：僅在實質嵌入（depth > 2.5px）時向上推出，避免 0.1px 側面擦邊把方塊頂飛或卡在空中
+    const wasDepenetrated = this.depenetrateActivePiece();
 
     // 3. 垂直下落（子步進避免穿透；接觸時進入短暫滑步緩衝期，方便塞進凹槽）
     const fallSpeed = piece.isHardDropping
@@ -742,7 +742,16 @@ export class TowerEngine {
       }
 
       piece.y = nextY;
-      piece.lockTimer = 0;
+      // 若本幀剛被推出，不重置 lockTimer，避免「下落 1.8px ↔ 推出 2px」無限懸空
+      if (!wasDepenetrated) {
+        piece.lockTimer = 0;
+      } else {
+        piece.lockTimer += dt;
+        if (piece.lockTimer >= CONTROL.lockDelay) {
+          this.releaseActivePiece(false, fallSpeed);
+          return;
+        }
+      }
       remainingY -= stepY;
 
       // 若玩家故意移到平台外掉下去，保留原下落速度讓它自然墜落
@@ -1137,13 +1146,13 @@ export class TowerEngine {
     }
   }
 
-  /** 若空中 Kinematic 方塊與下方／側面動態方塊發生實質重疊，沿上方推出至安全位置 */
-  private depenetrateActivePiece(): void {
-    if (!this.active) return;
+  /** 若空中 Kinematic 方塊與動態方塊發生實質嵌入（depth > 2.5px），沿上方推出至安全位置 */
+  private depenetrateActivePiece(): boolean {
+    if (!this.active) return false;
     const piece = this.active;
     let pushed = false;
-    for (let i = 0; i < 48; i++) {
-      if (!this.wouldCollide(piece.kind, piece.x, piece.y, piece.rotationSteps, true, piece.scale)) {
+    for (let i = 0; i < 24; i++) {
+      if (!this.hasDeepOverlap(piece.kind, piece.x, piece.y, piece.rotationSteps, piece.scale, 2.5)) {
         break;
       }
       piece.y -= 2;
@@ -1152,6 +1161,34 @@ export class TowerEngine {
     if (pushed) {
       piece.prevY = piece.y;
     }
+    return pushed;
+  }
+
+  /** 檢查指定位置是否與任何障礙物存在超過 minDepth 的實質重疊（忽略極薄側面擦邊） */
+  private hasDeepOverlap(
+    kind: PieceKind,
+    x: number,
+    y: number,
+    rotationSteps: number,
+    scale: number,
+    minDepth: number
+  ): boolean {
+    const angle = rotationSteps * HALF_PI;
+    const offsets = getRotatedCellOffsets(kind, angle, scale);
+    const obstacles = this.getObstacles();
+    const probes = scale > 1.5 ? this.probeSlideGiant : this.probeSlide;
+    for (let i = 0; i < 4; i++) {
+      const part = probes[i];
+      Matter.Body.setPosition(part, { x: x + offsets[i].x, y: y + offsets[i].y });
+      Matter.Body.setAngle(part, angle);
+      const hits = Matter.Query.collides(part, obstacles);
+      for (const hit of hits) {
+        if (hit.depth > minDepth) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private tryRefreshLockDelay(): void {

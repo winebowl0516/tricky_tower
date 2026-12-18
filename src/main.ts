@@ -1521,6 +1521,9 @@ function syncHud(): void {
       : `${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`;
   hudSeedLabel.textContent = inMp ? '房號' : '種子';
   hudSeed.textContent = inMp && room ? room.code : snap.seed;
+  if (!inMp) {
+    inputSeed.placeholder = `留空則隨機（目前：${snap.seed}）`;
+  }
   hudPlaced.textContent = String(snap.placedCount);
   hudDropped.textContent = String(snap.droppedCount);
   hudTimer.textContent = formatTime(snap.elapsedSeconds);

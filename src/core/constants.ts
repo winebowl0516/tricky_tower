@@ -222,8 +222,8 @@ export const MAGIC = {
   vineMaxTargets: 4,
   /** 藤蔓優先搜尋半徑（像素） */
   vineSearchRadius: BLOCK_SIZE * 2.8,
-  /** 藤蔓擴展搜尋半徑（若優先半徑內不足 3 個） */
-  vineFallbackRadius: BLOCK_SIZE * 4.5,
+  /** 藤蔓擴展搜尋半徑（若優先半徑內不足 3 個；避免隔空過遠抓到底座造成懸空） */
+  vineFallbackRadius: BLOCK_SIZE * 3.2,
   vineStiffness: 0.85,
   vineDamping: 0.2,
   /** 岩石密度、摩擦倍率與落地鎮壓範圍（避免過大質量比導致 Matter.js 求解器壓穿下方方塊） */
