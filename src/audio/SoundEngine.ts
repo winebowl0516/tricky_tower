@@ -369,6 +369,14 @@ export class SoundEngine {
     this.tone(ctx, 140, 95, 0.09, 'square', 0.045);
   }
 
+  /** 白魔法「岩石」落地重擊鎮壓音效 */
+  playRockSlam(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.tone(ctx, 125, 38, 0.34, 'triangle', 0.32);
+    this.tone(ctx, 88, 30, 0.42, 'sine', 0.28);
+  }
+
   private tone(
     ctx: AudioContext,
     startFreq: number,

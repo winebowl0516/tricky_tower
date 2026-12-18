@@ -226,7 +226,13 @@ export interface TowerSnapshot {
 export interface TowerEvents {
   onMove?: () => void;
   onRotate?: () => void;
-  onLand?: (info: { x: number; y: number; kind: PieceKind; hard: boolean }) => void;
+  onLand?: (info: {
+    x: number;
+    y: number;
+    kind: PieceKind;
+    hard: boolean;
+    modifier?: PieceModifier | null;
+  }) => void;
   onDrop?: (info: { x: number; kind: PieceKind }) => void;
   onNewBest?: (heightMeters: number) => void;
   onHoldTick?: (secondsLeft: number) => void;

@@ -156,6 +156,7 @@ export class TowerEngine {
   private islands: FloatingIslandBody[] = [];
   private vines: VineLinkVisual[] = [];
   private nextIslandId = 1;
+  private lastIslandSide: -1 | 1 = 1;
   private hazardCooldown = 0;
   private hazardKind: HazardKind | null = null;
   private lastHazardKind: HazardKind | null = null;
@@ -262,6 +263,7 @@ export class TowerEngine {
     this.vines = [];
     this.islands = [];
     this.nextIslandId = 1;
+    this.lastIslandSide = 1;
     this.active = null;
     this.spawnTimer = 0;
     this.nextId = 1;
@@ -783,6 +785,7 @@ export class TowerEngine {
 
     if (piece.modifier === 'rock') {
       density *= MAGIC.rockDensityMult;
+      friction = MAGIC.rockFriction;
       frictionStatic *= MAGIC.rockFrictionStaticMult;
     } else if (piece.modifier === 'ice') {
       friction = MAGIC.iceFriction;
@@ -887,6 +890,11 @@ export class TowerEngine {
       this.tryTriggerBouncyBody(body);
     }
 
+    // 白魔法「岩石」：落地瞬間發動「鎮壓」光環，大幅衰減周圍方塊的晃動速度與旋轉
+    if (piece.modifier === 'rock' && !isFreeFall) {
+      this.applyRockStabilize(piece.x, piece.y);
+    }
+
     if (!isFreeFall) {
       const bounds = getPieceLocalBounds(piece.kind, exactAngle, piece.scale);
       this.events.onLand?.({
@@ -894,6 +902,7 @@ export class TowerEngine {
         y: piece.y + bounds.maxY,
         kind: piece.kind,
         hard: piece.isHardDropping,
+        modifier: piece.modifier,
       });
     }
 
@@ -1550,12 +1559,39 @@ export class TowerEngine {
   private spawnFloatingIsland(): FloatingIslandBody {
     const w = MAGIC.islandWidth;
     const h = MAGIC.islandHeight;
-    const rawX = this.active ? this.active.x : 0;
-    const minX = -PLAYFIELD_HALF_WIDTH + w / 2;
-    const maxX = PLAYFIELD_HALF_WIDTH - w / 2;
+    const minX = -PLAYFIELD_HALF_WIDTH + w / 2 + HALF_BLOCK;
+    const maxX = PLAYFIELD_HALF_WIDTH - w / 2 - HALF_BLOCK;
+
+    // 找出目前最高處的方塊 X 座標作為基準（不看玩家目前空中方塊位置）
+    let peakX = 0;
+    let peakY = this.highestStableY;
+    for (const item of this.stacked) {
+      if (item.stable && item.body.bounds.min.y <= peakY + 4) {
+        const tr = this.getPieceWorldTransform(item);
+        peakY = Math.min(peakY, item.body.bounds.min.y);
+        peakX = tr.x;
+      }
+    }
+
+    // 決定偏左或偏右：若某側空間太窄就自動選另一側，否則與上次方向交替（首次隨機）
+    const canGoLeft = peakX - MAGIC.islandSideOffsetX >= minX;
+    const canGoRight = peakX + MAGIC.islandSideOffsetX <= maxX;
+    let side: -1 | 1;
+    if (canGoLeft && !canGoRight) {
+      side = -1;
+    } else if (!canGoLeft && canGoRight) {
+      side = 1;
+    } else if (this.islands.length === 0) {
+      side = this.magicRng.next() < 0.5 ? -1 : 1;
+    } else {
+      side = this.lastIslandSide === 1 ? -1 : 1;
+    }
+    this.lastIslandSide = side;
+
+    const rawX = peakX + side * MAGIC.islandSideOffsetX;
     const cx = Math.max(minX, Math.min(maxX, Math.round(rawX / HALF_BLOCK) * HALF_BLOCK));
 
-    let topY = Math.min(this.highestStableY - MAGIC.islandOffsetAboveTop, -MAGIC.islandOffsetAboveTop);
+    let topY = Math.min(peakY - MAGIC.islandOffsetAboveTop, -BLOCK_SIZE * 1.8);
     const obstacles = this.getObstacles();
     for (let i = 0; i < 14; i++) {
       Matter.Body.setPosition(this.islandProbe, { x: cx, y: topY + h / 2 });
@@ -1619,6 +1655,24 @@ export class TowerEngine {
 
   private bodyHasModifier(bodyId: number, modifier: PieceModifier): boolean {
     return this.stacked.some((item) => item.body.id === bodyId && item.modifier === modifier);
+  }
+
+  /** 白魔法「岩石」落地鎮壓：瞬間壓穩周圍半徑內正在晃動的動態方塊 */
+  private applyRockStabilize(cx: number, cy: number): void {
+    const seen = new Set<number>();
+    const r = MAGIC.rockStabilizeRadius;
+    for (const item of this.stacked) {
+      if (item.body.isStatic || seen.has(item.body.id)) continue;
+      seen.add(item.body.id);
+      const dist = Math.hypot(item.body.position.x - cx, item.body.position.y - cy);
+      if (dist <= r) {
+        Matter.Body.setVelocity(item.body, {
+          x: item.body.velocity.x * 0.15,
+          y: item.body.velocity.y * 0.15,
+        });
+        Matter.Body.setAngularVelocity(item.body, item.body.angularVelocity * 0.15);
+      }
+    }
   }
 
   /** 觸發「彈力氣球」的主動彈跳衝量（最多彈跳 4 次，力道遞減，避免卡死） */

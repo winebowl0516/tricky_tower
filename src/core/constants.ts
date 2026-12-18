@@ -134,13 +134,16 @@ export const MAGIC = {
   vineFallbackRadius: BLOCK_SIZE * 4.5,
   vineStiffness: 0.85,
   vineDamping: 0.2,
-  /** 岩石密度與靜摩擦倍率 */
-  rockDensityMult: 3.5,
-  rockFrictionStaticMult: 2.0,
-  /** 浮島尺寸（像素）與生成偏移（精緻小區塊，頂面平整） */
+  /** 岩石密度、摩擦倍率與落地鎮壓範圍 */
+  rockDensityMult: 8.0,
+  rockFriction: 1.2,
+  rockFrictionStaticMult: 3.5,
+  rockStabilizeRadius: BLOCK_SIZE * 3.8,
+  /** 浮島尺寸（像素）與生成偏移（固定在目前最高處偏左或偏右） */
   islandWidth: BLOCK_SIZE * 2,
   islandHeight: Math.round(BLOCK_SIZE * 0.52),
-  islandOffsetAboveTop: BLOCK_SIZE * 1.6,
+  islandOffsetAboveTop: BLOCK_SIZE * 0.8,
+  islandSideOffsetX: BLOCK_SIZE * 2.8,
   /** 巨型化縮放倍率 */
   giantScale: 2,
   /** 寒冰摩擦係數 */
@@ -168,9 +171,9 @@ export interface SpellMeta {
 }
 
 export const LIGHT_SPELL_META: Record<LightSpellKind, SpellMeta> = {
-  vine: { icon: '🌿', name: '藤蔓', shortDesc: '捆住周圍 3～4 塊' },
-  rock: { icon: '🪨', name: '岩石', shortDesc: '超重防滑免疫風雷' },
-  island: { icon: '🏝️', name: '浮島', shortDesc: '在目前位置上方生成浮台' },
+  vine: { icon: '🌿', name: '藤蔓', shortDesc: '與周圍 3～4 塊融為一體' },
+  rock: { icon: '🪨', name: '岩石', shortDesc: '超重鎮壓並免疫風雷' },
+  island: { icon: '🏝️', name: '浮島', shortDesc: '於塔頂側邊生成浮空小島' },
   destroy: { icon: '💥', name: '摧毀', shortDesc: '粉碎目前空中方塊' },
   heal: { icon: '❤️', name: '回血', shortDesc: '回復 1 顆愛心' },
 };

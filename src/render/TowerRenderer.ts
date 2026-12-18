@@ -972,13 +972,53 @@ export class TowerRenderer {
         ctx.restore();
       } else if (modifier === 'rock') {
         ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
-        const r = cellSize * 0.06;
-        const off = cellSize * 0.26;
+        // 粗獷石紋裂痕
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.lineWidth = Math.max(1.4, cellSize * 0.048);
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(cx - off, cy - off, r, 0, Math.PI * 2);
-        ctx.arc(cx + off, cy + off, r, 0, Math.PI * 2);
-        ctx.fill();
+        if (idx % 2 === 0) {
+          ctx.moveTo(cx - cellSize * 0.22, cy - cellSize * 0.14);
+          ctx.lineTo(cx - cellSize * 0.04, cy + cellSize * 0.02);
+          ctx.lineTo(cx + cellSize * 0.18, cy - cellSize * 0.08);
+          ctx.moveTo(cx - cellSize * 0.04, cy + cellSize * 0.02);
+          ctx.lineTo(cx + cellSize * 0.04, cy + cellSize * 0.2);
+        } else {
+          ctx.moveTo(cx + cellSize * 0.2, cy - cellSize * 0.18);
+          ctx.lineTo(cx + cellSize * 0.02, cy + cellSize * 0.04);
+          ctx.lineTo(cx - cellSize * 0.2, cy + cellSize * 0.14);
+        }
+        ctx.stroke();
+
+        // 四角金屬鉚釘
+        ctx.fillStyle = '#cbd5e1';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        const r = Math.max(1.8, cellSize * 0.055);
+        const off = cellSize * 0.3;
+        const corners = [
+          [-off, -off],
+          [off, -off],
+          [-off, off],
+          [off, off],
+        ];
+        for (const [rx, ry] of corners) {
+          ctx.beginPath();
+          ctx.arc(cx + rx, cy + ry, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // 微發光琥珀金鎮塔符文點綴
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+        ctx.lineWidth = Math.max(1.2, cellSize * 0.04);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - cellSize * 0.11);
+        ctx.lineTo(cx + cellSize * 0.09, cy);
+        ctx.lineTo(cx, cy + cellSize * 0.11);
+        ctx.lineTo(cx - cellSize * 0.09, cy);
+        ctx.closePath();
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -1008,10 +1048,10 @@ export class TowerRenderer {
 
     ctx.restore();
 
-    // 鎖定旋轉 / 隨機亂轉 / 彈力氣球狀態小徽章（不跟著方塊旋轉，保持正向易讀）
-    if (isActive && (rotationLocked || dizzy || modifier === 'bouncy')) {
+    // 鎖定旋轉 / 隨機亂轉 / 彈力氣球 / 岩石狀態小徽章（不跟著方塊旋轉，保持正向易讀）
+    if (isActive && (rotationLocked || dizzy || modifier === 'bouncy' || modifier === 'rock')) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0.5, alpha);
+      ctx.globalAlpha = Math.max(0.55, alpha);
       ctx.font = `700 ${Math.round(16 * Math.min(1.4, scale))}px "Fredoka", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1019,6 +1059,7 @@ export class TowerRenderer {
       if (rotationLocked) parts.push('🔒');
       if (dizzy) parts.push('🌀');
       if (modifier === 'bouncy') parts.push('🫧');
+      if (modifier === 'rock') parts.push('🪨');
       ctx.fillText(parts.join(''), x, y);
       ctx.restore();
     }
