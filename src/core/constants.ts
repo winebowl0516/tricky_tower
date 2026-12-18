@@ -137,17 +137,20 @@ export const MAGIC = {
   /** 岩石密度與靜摩擦倍率 */
   rockDensityMult: 3.5,
   rockFrictionStaticMult: 2.0,
-  /** 浮島尺寸（像素）與生成偏移 */
-  islandWidth: BLOCK_SIZE * 3,
-  islandHeight: Math.round(BLOCK_SIZE * 0.65),
-  islandOffsetAboveTop: BLOCK_SIZE * 2.5,
+  /** 浮島尺寸（像素）與生成偏移（精緻小區塊，頂面平整） */
+  islandWidth: BLOCK_SIZE * 2,
+  islandHeight: Math.round(BLOCK_SIZE * 0.52),
+  islandOffsetAboveTop: BLOCK_SIZE * 1.6,
   /** 巨型化縮放倍率 */
   giantScale: 2,
   /** 寒冰摩擦係數 */
   iceFriction: 0.04,
   iceFrictionStatic: 0.08,
-  /** 彈力氣球彈性係數 */
-  bouncyRestitution: 0.68,
+  /** 彈力氣球物理參數（輕盈且主動彈跳多次，避免被 Matter.js 靜止門檻吃掉） */
+  bouncyRestitution: 0.94,
+  bouncyDensityMult: 0.45,
+  bouncyFriction: 0.22,
+  bouncyBounceSpeeds: [7.6, 6.0, 4.5, 3.1] as readonly number[],
   /** 鎖定旋轉影響方塊數 */
   noRotateCharges: 3,
   /** 隨機亂轉影響方塊數與旋轉間隔（秒） */

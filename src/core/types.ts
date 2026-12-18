@@ -142,6 +142,8 @@ export interface PieceSnapshot {
   modifier?: PieceModifier | null;
   /** 縮放倍率（預設 1，巨型化為 2） */
   scale?: number;
+  /** 是否已被藤蔓融合成一體（保留原色並纏繞藤蔓貼圖） */
+  vineWrapped?: boolean;
 }
 
 /** 正在空中受玩家操控的方塊快照 */

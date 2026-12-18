@@ -116,18 +116,28 @@ function indexToKind(idx: number): PieceKind {
 
 const MODIFIER_LIST: readonly PieceModifier[] = ['vine', 'rock', 'ice', 'bouncy'];
 
-function encodePieceFlags(modifier?: PieceModifier | null, scale?: number): number {
+function encodePieceFlags(
+  modifier?: PieceModifier | null,
+  scale?: number,
+  vineWrapped?: boolean
+): number {
   const modCode = modifier ? MODIFIER_LIST.indexOf(modifier) + 1 : 0;
   const giantBit = (scale ?? 1) > 1.5 ? 8 : 0;
-  return modCode | giantBit;
+  const vineBit = vineWrapped ? 16 : 0;
+  return modCode | giantBit | vineBit;
 }
 
-function decodePieceFlags(flags?: number): { modifier: PieceModifier | null; scale: number } {
-  if (!flags) return { modifier: null, scale: 1 };
+function decodePieceFlags(flags?: number): {
+  modifier: PieceModifier | null;
+  scale: number;
+  vineWrapped: boolean;
+} {
+  if (!flags) return { modifier: null, scale: 1, vineWrapped: false };
   const modCode = flags & 7;
   const modifier = modCode > 0 ? MODIFIER_LIST[modCode - 1] ?? null : null;
   const scale = (flags & 8) !== 0 ? MAGIC.giantScale : 1;
-  return { modifier, scale };
+  const vineWrapped = (flags & 16) !== 0;
+  return { modifier, scale, vineWrapped };
 }
 
 function encodeCompactPiece(
@@ -136,9 +146,10 @@ function encodeCompactPiece(
   y: number,
   angle: number,
   modifier?: PieceModifier | null,
-  scale?: number
+  scale?: number,
+  vineWrapped?: boolean
 ): CompactPiece {
-  const flags = encodePieceFlags(modifier, scale);
+  const flags = encodePieceFlags(modifier, scale, vineWrapped);
   if (flags > 0) {
     return [kindToIndex(kind), Math.round(x), Math.round(y), Math.round(angle * 100), flags];
   }
@@ -163,7 +174,15 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
     hy: Math.round(snap.highestStableY),
     p: snap.placedCount,
     s: snap.stacked.map((item) =>
-      encodeCompactPiece(item.kind, item.x, item.y, item.angle, item.modifier, item.scale)
+      encodeCompactPiece(
+        item.kind,
+        item.x,
+        item.y,
+        item.angle,
+        item.modifier,
+        item.scale,
+        item.vineWrapped
+      )
     ),
     a: snap.active
       ? encodeCompactPiece(
@@ -189,7 +208,7 @@ export function decodeCompactSnapshot(
   const status: RoundStatus = compact.st === 1 ? 'won' : compact.st === 2 ? 'lost' : 'playing';
   const stacked = Array.isArray(compact.s)
     ? compact.s.map((arr, idx) => {
-        const { modifier, scale } = decodePieceFlags(arr[4]);
+        const { modifier, scale, vineWrapped } = decodePieceFlags(arr[4]);
         return {
           id: idx + 1,
           kind: indexToKind(arr[0]),
@@ -199,6 +218,7 @@ export function decodeCompactSnapshot(
           stable: true,
           modifier,
           scale,
+          vineWrapped,
         };
       })
     : [];

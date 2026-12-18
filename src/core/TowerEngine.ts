@@ -40,7 +40,17 @@ interface StackedPiece {
   stable: boolean;
   modifier: PieceModifier | null;
   scale: number;
-  /** 上一個固定物理步長的狀態，用於高更新率螢幕的渲染插值 */
+  /** 是否已被藤蔓融合成一體 */
+  vineWrapped: boolean;
+  /** 相對於所屬剛體質心的局部偏移與角度（單體時為 0，藤蔓融合後為相對偏移） */
+  localOffsetX: number;
+  localOffsetY: number;
+  localAngle: number;
+  /** 彈力氣球已彈跳次數（達到上限後停止主動彈跳以免卡死） */
+  bounceIndex: number;
+  /** 彈跳冷卻（秒），避免同一幀重複觸發 */
+  bounceCooldown: number;
+  /** 上一個固定物理步長的世界座標，用於高更新率螢幕的渲染插值 */
   prevX: number;
   prevY: number;
   prevAngle: number;
@@ -55,11 +65,12 @@ interface FloatingIslandBody {
   body: Matter.Body;
 }
 
-interface VineLinkBody {
-  bodyA: Matter.Body;
-  bodyB: Matter.Body;
-  pointB: { x: number; y: number };
-  constraint: Matter.Constraint;
+/** 藤蔓融合後的視覺連線（物理已透過複合剛體完全一體化，此處僅作繪製用） */
+interface VineLinkVisual {
+  pieceAId: number;
+  pieceBId?: number;
+  staticBody?: Matter.Body;
+  staticPoint?: { x: number; y: number };
 }
 
 interface ActivePieceState {
@@ -143,7 +154,7 @@ export class TowerEngine {
     bouncy: 0,
   };
   private islands: FloatingIslandBody[] = [];
-  private vines: VineLinkBody[] = [];
+  private vines: VineLinkVisual[] = [];
   private nextIslandId = 1;
   private hazardCooldown = 0;
   private hazardKind: HazardKind | null = null;
@@ -200,6 +211,16 @@ export class TowerEngine {
     });
     this.world = this.engine.world;
 
+    // 監聽碰撞事件：讓「彈力氣球」方塊在碰撞時主動彈跳（繞過 Matter.js 低速靜止門檻）
+    Matter.Events.on(this.engine, 'collisionStart', (event) => {
+      for (const pair of event.pairs) {
+        const rootA = pair.bodyA.parent || pair.bodyA;
+        const rootB = pair.bodyB.parent || pair.bodyB;
+        this.tryTriggerBouncyBody(rootA);
+        this.tryTriggerBouncyBody(rootB);
+      }
+    });
+
     // 依底座類型建立城堡石造靜態剛體
     this.rebuildPlatform(this.config.platformType);
 
@@ -227,11 +248,12 @@ export class TowerEngine {
 
   /** 重新開始本局（可指定新種子與規則設定；省略則沿用目前設定） */
   reset(newSeed?: string, newConfig?: Partial<GameConfig>): void {
+    const removedBodies = new Set<number>();
     for (const item of this.stacked) {
-      Matter.Composite.remove(this.world, item.body);
-    }
-    for (const vine of this.vines) {
-      Matter.Composite.remove(this.world, vine.constraint);
+      if (!removedBodies.has(item.body.id)) {
+        removedBodies.add(item.body.id);
+        Matter.Composite.remove(this.world, item.body);
+      }
     }
     for (const island of this.islands) {
       Matter.Composite.remove(this.world, island.body);
@@ -406,12 +428,16 @@ export class TowerEngine {
 
   /** 推進固定時間步長（dt 單位為秒） */
   step(dt: number): void {
-    // 0. 記錄上一幀位置供渲染插值
+    // 0. 記錄上一幀世界座標供渲染插值，並更新彈力氣球冷卻
     this.prevCameraFocusY = this.cameraFocusY;
     for (const item of this.stacked) {
-      item.prevX = item.body.position.x;
-      item.prevY = item.body.position.y;
-      item.prevAngle = item.body.angle;
+      const world = this.getPieceWorldTransform(item);
+      item.prevX = world.x;
+      item.prevY = world.y;
+      item.prevAngle = world.angle;
+      if (item.bounceCooldown > 0) {
+        item.bounceCooldown = Math.max(0, item.bounceCooldown - dt);
+      }
     }
     if (this.active) {
       this.active.prevX = this.active.x;
@@ -446,16 +472,20 @@ export class TowerEngine {
   getSnapshot(alpha = 1): TowerSnapshot {
     const t = Math.max(0, Math.min(1, alpha));
 
-    const stackedSnapshots: PieceSnapshot[] = this.stacked.map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      x: item.prevX + (item.body.position.x - item.prevX) * t,
-      y: item.prevY + (item.body.position.y - item.prevY) * t,
-      angle: item.prevAngle + normalizeAngleDiff(item.body.angle - item.prevAngle) * t,
-      stable: item.stable,
-      modifier: item.modifier,
-      scale: item.scale,
-    }));
+    const stackedSnapshots: PieceSnapshot[] = this.stacked.map((item) => {
+      const world = this.getPieceWorldTransform(item);
+      return {
+        id: item.id,
+        kind: item.kind,
+        x: item.prevX + (world.x - item.prevX) * t,
+        y: item.prevY + (world.y - item.prevY) * t,
+        angle: item.prevAngle + normalizeAngleDiff(world.angle - item.prevAngle) * t,
+        stable: item.stable,
+        modifier: item.modifier,
+        scale: item.scale,
+        vineWrapped: item.vineWrapped,
+      };
+    });
 
     let activeSnapshot: ActivePieceSnapshot | null = null;
     if (this.active) {
@@ -483,11 +513,13 @@ export class TowerEngine {
       };
     }
 
-    // 計算已堆疊穩定方塊的整體質心 X
+    // 計算已堆疊穩定方塊的整體質心 X（對共用複合剛體去重，並跳過靜態藤蔓團以免 Infinity）
     let massSum = 0;
     let weightedX = 0;
+    const seenMassBodies = new Set<number>();
     for (const item of this.stacked) {
-      if (item.stable) {
+      if (item.stable && !item.body.isStatic && !seenMassBodies.has(item.body.id)) {
+        seenMassBodies.add(item.body.id);
         massSum += item.body.mass;
         weightedX += item.body.position.x * item.body.mass;
       }
@@ -757,6 +789,9 @@ export class TowerEngine {
       frictionStatic = MAGIC.iceFrictionStatic;
     } else if (piece.modifier === 'bouncy') {
       restitution = MAGIC.bouncyRestitution;
+      density *= MAGIC.bouncyDensityMult;
+      friction = MAGIC.bouncyFriction;
+      frictionStatic = MAGIC.bouncyFriction;
     }
 
     const bodyOptions: Matter.IBodyDefinition = {
@@ -823,21 +858,33 @@ export class TowerEngine {
     this.wakeAllStacked();
 
     Matter.Composite.add(this.world, body);
-    this.stacked.push({
+    const stackedItem: StackedPiece = {
       id: piece.id,
       kind: piece.kind,
       body,
       stable: false,
       modifier: piece.modifier,
       scale: piece.scale,
+      vineWrapped: piece.modifier === 'vine',
+      localOffsetX: 0,
+      localOffsetY: 0,
+      localAngle: 0,
+      bounceIndex: 0,
+      bounceCooldown: 0,
       prevX: body.position.x,
       prevY: body.position.y,
       prevAngle: body.angle,
-    });
+    };
+    this.stacked.push(stackedItem);
 
-    // 白魔法「藤蔓」：落地後自動捆住周圍最近的 3～4 個方塊（含底座／浮島）
+    // 白魔法「藤蔓」：落地後將周圍最近的 3～4 個方塊直接融合成單一剛體（連到底座／浮島則整團固定）
     if (piece.modifier === 'vine' && !isFreeFall) {
-      this.attachVinesToBody(body);
+      this.fuseVineCluster(stackedItem);
+    }
+
+    // 黑魔法「彈力氣球」：落地瞬間立刻觸發第 1 下明顯彈跳（繞過 Matter.js 低速靜止門檻）
+    if (piece.modifier === 'bouncy' && !isFreeFall) {
+      this.tryTriggerBouncyBody(body);
     }
 
     if (!isFreeFall) {
@@ -989,9 +1036,12 @@ export class TowerEngine {
     const env = Math.sin(Math.min(1, this.hazardTimer / Math.max(0.1, this.hazardDuration)) * Math.PI);
     const strength = 0.35 + 0.65 * env;
 
-    // 吹動高處已堆疊方塊（越高越明顯，底座幾乎不受影響；岩石方塊免疫陣風；不影響空中未放置方塊）
+    // 吹動高處已堆疊方塊（對共用複合剛體去重；靜態與岩石方塊免疫陣風）
+    const seenBodies = new Set<number>();
     for (const item of this.stacked) {
-      if (item.modifier === 'rock') continue;
+      if (item.body.isStatic || seenBodies.has(item.body.id)) continue;
+      seenBodies.add(item.body.id);
+      if (this.bodyHasModifier(item.body.id, 'rock')) continue;
       const heightPx = -item.body.position.y;
       if (heightPx < BLOCK_SIZE * 1.2) continue;
       if (item.body.isSleeping) Matter.Sleeping.set(item.body, false);
@@ -1018,7 +1068,7 @@ export class TowerEngine {
       }
     }
 
-    if (hitItem && hitItem.modifier !== 'rock') {
+    if (hitItem && !hitItem.body.isStatic && !this.bodyHasModifier(hitItem.body.id, 'rock')) {
       const pushDir =
         hitItem.body.position.x >= this.hazardStrikeX
           ? 1
@@ -1032,7 +1082,10 @@ export class TowerEngine {
   }
 
   private wakeAllStacked(): void {
+    const seen = new Set<number>();
     for (const item of this.stacked) {
+      if (item.body.isStatic || seen.has(item.body.id)) continue;
+      seen.add(item.body.id);
       if (item.body.isSleeping) {
         Matter.Sleeping.set(item.body, false);
       }
@@ -1084,14 +1137,18 @@ export class TowerEngine {
     let minStableY = 0;
     let minCameraRefY = 0;
 
+    const removedBodies = new Set<number>();
     for (let i = this.stacked.length - 1; i >= 0; i--) {
       const item = this.stacked[i];
       const { body } = item;
 
-      // 判定是否掉出平台下方
-      if (body.position.y > DROP_FAIL_Y) {
-        this.removeVinesForBody(body.id);
-        Matter.Composite.remove(this.world, body);
+      // 判定是否掉出平台下方（若整個藤蔓融合團掉落，依剛體去重移除）
+      if (!body.isStatic && body.position.y > DROP_FAIL_Y) {
+        this.removeVinesForPiece(item.id);
+        if (!removedBodies.has(body.id)) {
+          removedBodies.add(body.id);
+          Matter.Composite.remove(this.world, body);
+        }
         this.stacked.splice(i, 1);
         this.droppedCount += 1;
         this.wakeAllStacked();
@@ -1246,8 +1303,12 @@ export class TowerEngine {
     for (const island of this.islands) {
       bodies.push(island.body);
     }
+    const seen = new Set<number>();
     for (const item of this.stacked) {
-      bodies.push(item.body);
+      if (!seen.has(item.body.id)) {
+        seen.add(item.body.id);
+        bodies.push(item.body);
+      }
     }
     return bodies;
   }
@@ -1538,76 +1599,221 @@ export class TowerEngine {
     return island;
   }
 
-  private attachVinesToBody(sourceBody: Matter.Body): void {
-    const sx = sourceBody.position.x;
-    const sy = sourceBody.position.y;
+  /** 取得已堆疊方塊目前的世界座標與角度（支援藤蔓融合後的複合剛體局部偏移） */
+  private getPieceWorldTransform(item: StackedPiece): { x: number; y: number; angle: number } {
+    if (item.localOffsetX === 0 && item.localOffsetY === 0 && item.localAngle === 0) {
+      return {
+        x: item.body.position.x,
+        y: item.body.position.y,
+        angle: item.body.angle,
+      };
+    }
+    const cos = Math.cos(item.body.angle);
+    const sin = Math.sin(item.body.angle);
+    return {
+      x: item.body.position.x + item.localOffsetX * cos - item.localOffsetY * sin,
+      y: item.body.position.y + item.localOffsetX * sin + item.localOffsetY * cos,
+      angle: item.body.angle + item.localAngle,
+    };
+  }
+
+  private bodyHasModifier(bodyId: number, modifier: PieceModifier): boolean {
+    return this.stacked.some((item) => item.body.id === bodyId && item.modifier === modifier);
+  }
+
+  /** 觸發「彈力氣球」的主動彈跳衝量（最多彈跳 4 次，力道遞減，避免卡死） */
+  private tryTriggerBouncyBody(body: Matter.Body): void {
+    if (body.isStatic) return;
+    const item = this.stacked.find(
+      (s) => s.body.id === body.id && s.modifier === 'bouncy' && !s.vineWrapped
+    );
+    if (!item) return;
+    if (item.bounceCooldown > 0) return;
+    if (item.bounceIndex >= MAGIC.bouncyBounceSpeeds.length) return;
+
+    const upSpeed = MAGIC.bouncyBounceSpeeds[item.bounceIndex];
+    item.bounceIndex += 1;
+    item.bounceCooldown = 0.16;
+
+    const jitterVx = (this.magicRng.next() - 0.5) * 3.4;
+    const jitterAng = (this.magicRng.next() - 0.5) * 0.1;
+    if (body.isSleeping) Matter.Sleeping.set(body, false);
+    Matter.Body.setVelocity(body, {
+      x: Math.max(-4.5, Math.min(4.5, body.velocity.x * 0.5 + jitterVx)),
+      y: -upSpeed,
+    });
+    Matter.Body.setAngularVelocity(body, jitterAng);
+    this.wakeAllStacked();
+  }
+
+  /**
+   * 白魔法「藤蔓」：將周圍最近的 3～4 個方塊直接合併為單一 Matter.js 複合剛體（完全剛性一體）。
+   * 若連結目標包含底座、浮島或已被固定的藤蔓團，整團會直接成為靜態剛體。
+   */
+  private fuseVineCluster(sourcePiece: StackedPiece): void {
+    const srcWorld = this.getPieceWorldTransform(sourcePiece);
+    const sx = srcWorld.x;
+    const sy = srcWorld.y;
 
     interface Candidate {
-      body: Matter.Body;
-      pointB: { x: number; y: number };
+      kind: 'piece' | 'static';
+      piece?: StackedPiece;
+      staticBody?: Matter.Body;
+      staticPoint?: { x: number; y: number };
       dist: number;
     }
     const candidates: Candidate[] = [];
 
     // 1. 其他已堆疊方塊
     for (const item of this.stacked) {
-      if (item.body.id === sourceBody.id) continue;
-      const dx = item.body.position.x - sx;
-      const dy = item.body.position.y - sy;
+      if (item.id === sourcePiece.id || item.body.id === sourcePiece.body.id) continue;
+      const w = this.getPieceWorldTransform(item);
       candidates.push({
-        body: item.body,
-        pointB: { x: 0, y: 0 },
-        dist: Math.hypot(dx, dy),
+        kind: 'piece',
+        piece: item,
+        dist: Math.hypot(w.x - sx, w.y - sy),
       });
     }
 
-    // 2. 底座與浮島（取最近點，避免拉到平台遠處中心）
+    // 2. 底座與浮島（取最近點）
     const statics = [...this.platformBodies, ...this.islands.map((isl) => isl.body)];
     for (const sb of statics) {
       const b = sb.bounds;
       const closestX = Math.max(b.min.x, Math.min(b.max.x, sx));
       const closestY = Math.max(b.min.y, Math.min(b.max.y, sy));
-      const dist = Math.hypot(closestX - sx, closestY - sy);
       candidates.push({
-        body: sb,
-        pointB: { x: closestX - sb.position.x, y: closestY - sb.position.y },
-        dist,
+        kind: 'static',
+        staticBody: sb,
+        staticPoint: { x: closestX - sb.position.x, y: closestY - sb.position.y },
+        dist: Math.hypot(closestX - sx, closestY - sy),
       });
     }
 
     candidates.sort((a, b) => a.dist - b.dist);
-
     let chosen = candidates.filter((c) => c.dist <= MAGIC.vineSearchRadius);
     if (chosen.length < MAGIC.vineMinTargets) {
       chosen = candidates.filter((c) => c.dist <= MAGIC.vineFallbackRadius);
     }
     chosen = chosen.slice(0, MAGIC.vineMaxTargets);
+    if (chosen.length === 0) return;
 
-    for (const target of chosen) {
-      const constraint = Matter.Constraint.create({
-        bodyA: sourceBody,
-        bodyB: target.body,
-        pointA: { x: 0, y: 0 },
-        pointB: target.pointB,
-        length: Math.max(8, target.dist),
-        stiffness: MAGIC.vineStiffness,
-        damping: MAGIC.vineDamping,
-      });
-      Matter.Composite.add(this.world, constraint);
-      this.vines.push({
-        bodyA: sourceBody,
-        bodyB: target.body,
-        pointB: target.pointB,
-        constraint,
-      });
+    // 收集所有要合併進同一剛體的 bodyId（若目標屬於既有藤蔓團，整團一起納入）
+    let becomeStatic = false;
+    const bodyIdsToMerge = new Set<number>([sourcePiece.body.id]);
+    for (const c of chosen) {
+      if (c.kind === 'static') {
+        becomeStatic = true;
+      } else if (c.piece) {
+        if (c.piece.body.isStatic) becomeStatic = true;
+        bodyIdsToMerge.add(c.piece.body.id);
+      }
+    }
+
+    const memberPieces = this.stacked.filter((s) => bodyIdsToMerge.has(s.body.id));
+    const snapshotTransforms = new Map<number, { x: number; y: number; angle: number }>();
+    for (const mp of memberPieces) {
+      snapshotTransforms.set(mp.id, this.getPieceWorldTransform(mp));
+    }
+
+    // 移除舊剛體
+    const removedBodies = new Set<number>();
+    for (const mp of memberPieces) {
+      if (!removedBodies.has(mp.body.id)) {
+        removedBodies.add(mp.body.id);
+        Matter.Composite.remove(this.world, mp.body);
+      }
+    }
+
+    // 計算整團合併後的物理參數（若有岩石則保留超重與高摩擦；被藤蔓融合後取消彈力）
+    let friction: number = PHYSICS.blockFriction;
+    let frictionStatic: number = PHYSICS.blockFrictionStatic * 1.25;
+    let density: number = PHYSICS.blockDensity;
+    for (const mp of memberPieces) {
+      if (mp.modifier === 'rock') {
+        density = Math.max(density, PHYSICS.blockDensity * MAGIC.rockDensityMult);
+        frictionStatic = Math.max(frictionStatic, PHYSICS.blockFrictionStatic * MAGIC.rockFrictionStaticMult);
+      }
+      mp.vineWrapped = true;
+      mp.bounceIndex = MAGIC.bouncyBounceSpeeds.length;
+    }
+
+    // 依每個團員的世界座標與角度重建乾淨的平整碰撞盒，避免舊複合剛體殘留偏移
+    const inset = PHYSICS.colliderInset;
+    const allParts: Matter.Body[] = [];
+    for (const mp of memberPieces) {
+      const tr = snapshotTransforms.get(mp.id)!;
+      const cos = Math.cos(tr.angle);
+      const sin = Math.sin(tr.angle);
+      const unit = BLOCK_SIZE * mp.scale;
+      for (const c of PIECE_COLLIDERS[mp.kind]) {
+        const lx = c.cx * unit;
+        const ly = c.cy * unit;
+        const wx = tr.x + lx * cos - ly * sin;
+        const wy = tr.y + lx * sin + ly * cos;
+        const part = Matter.Bodies.rectangle(wx, wy, c.w * unit - inset, c.h * unit - inset, {
+          friction,
+          frictionStatic,
+          frictionAir: PHYSICS.blockFrictionAir,
+          restitution: 0.0,
+          density,
+          slop: PHYSICS.blockSlop,
+        });
+        Matter.Body.setAngle(part, tr.angle);
+        allParts.push(part);
+      }
+    }
+
+    const mergedBody = Matter.Body.create({
+      parts: allParts,
+      isStatic: becomeStatic,
+      friction,
+      frictionStatic,
+      frictionAir: PHYSICS.blockFrictionAir,
+      restitution: 0.0,
+      slop: PHYSICS.blockSlop,
+      sleepThreshold: PHYSICS.sleepThreshold,
+      label: `vine_cluster_${sourcePiece.id}`,
+    });
+    if (!becomeStatic) {
+      Matter.Body.setVelocity(mergedBody, { x: 0, y: 0 });
+      Matter.Body.setAngularVelocity(mergedBody, 0);
+    }
+    Matter.Composite.add(this.world, mergedBody);
+
+    // 反算每個團員相對於新質心的局部偏移與角度
+    const invCos = Math.cos(-mergedBody.angle);
+    const invSin = Math.sin(-mergedBody.angle);
+    for (const mp of memberPieces) {
+      const tr = snapshotTransforms.get(mp.id)!;
+      const dx = tr.x - mergedBody.position.x;
+      const dy = tr.y - mergedBody.position.y;
+      mp.body = mergedBody;
+      mp.localOffsetX = dx * invCos - dy * invSin;
+      mp.localOffsetY = dx * invSin + dy * invCos;
+      mp.localAngle = tr.angle - mergedBody.angle;
+      mp.prevX = tr.x;
+      mp.prevY = tr.y;
+      mp.prevAngle = tr.angle;
+    }
+
+    // 記錄視覺用藤蔓連線（會永遠跟隨對應方塊的世界座標）
+    for (const c of chosen) {
+      if (c.kind === 'piece' && c.piece) {
+        this.vines.push({ pieceAId: sourcePiece.id, pieceBId: c.piece.id });
+      } else if (c.kind === 'static' && c.staticBody && c.staticPoint) {
+        this.vines.push({
+          pieceAId: sourcePiece.id,
+          staticBody: c.staticBody,
+          staticPoint: c.staticPoint,
+        });
+      }
     }
   }
 
-  private removeVinesForBody(bodyId: number): void {
+  private removeVinesForPiece(pieceId: number): void {
     for (let i = this.vines.length - 1; i >= 0; i--) {
       const v = this.vines[i];
-      if (v.bodyA.id === bodyId || v.bodyB.id === bodyId) {
-        Matter.Composite.remove(this.world, v.constraint);
+      if (v.pieceAId === pieceId || v.pieceBId === pieceId) {
         this.vines.splice(i, 1);
       }
     }
@@ -1628,6 +1834,29 @@ export class TowerEngine {
       if (m <= limit) nextLineMeters = m;
     }
 
+    const piecePosMap = new Map<number, { x: number; y: number }>();
+    for (const s of this.stacked) {
+      const tr = this.getPieceWorldTransform(s);
+      piecePosMap.set(s.id, { x: tr.x, y: tr.y });
+    }
+    const vineSnapshots: MagicSnapshot['vines'] = [];
+    for (const v of this.vines) {
+      const pA = piecePosMap.get(v.pieceAId);
+      if (!pA) continue;
+      if (v.pieceBId !== undefined) {
+        const pB = piecePosMap.get(v.pieceBId);
+        if (!pB) continue;
+        vineSnapshots.push({ x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y });
+      } else if (v.staticBody && v.staticPoint) {
+        vineSnapshots.push({
+          x1: pA.x,
+          y1: pA.y,
+          x2: v.staticBody.position.x + v.staticPoint.x,
+          y2: v.staticBody.position.y + v.staticPoint.y,
+        });
+      }
+    }
+
     return {
       enabled,
       darkEnabled,
@@ -1640,12 +1869,7 @@ export class TowerEngine {
       puzzleChargeRequired: MAGIC.puzzleBlocksPerCharge,
       pendingCurses: { ...this.pendingCurses },
       islands: this.islands.map(({ id, cx, topY, w, h }) => ({ id, cx, topY, w, h })),
-      vines: this.vines.map((v) => ({
-        x1: v.bodyA.position.x,
-        y1: v.bodyA.position.y,
-        x2: v.bodyB.position.x + v.pointB.x,
-        y2: v.bodyB.position.y + v.pointB.y,
-      })),
+      vines: vineSnapshots,
     };
   }
 }

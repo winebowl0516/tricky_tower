@@ -297,11 +297,14 @@ export class TowerRenderer {
         false,
         effectiveLowFx,
         piece.modifier ?? null,
-        piece.scale ?? 1
+        piece.scale ?? 1,
+        false,
+        false,
+        Boolean(piece.vineWrapped || piece.modifier === 'vine')
       );
     }
 
-    // 8.5 白魔法「藤蔓」約束連線
+    // 8.5 白魔法「藤蔓」交錯攀附連線
     if (snapshot.magic.vines.length > 0) {
       this.drawVineLinks(ctx, snapshot.magic.vines, isCompact);
     }
@@ -321,7 +324,8 @@ export class TowerRenderer {
         snapshot.active.modifier ?? null,
         snapshot.active.scale ?? 1,
         Boolean(snapshot.active.rotationLocked),
-        Boolean(snapshot.active.dizzy)
+        Boolean(snapshot.active.dizzy),
+        snapshot.active.modifier === 'vine'
       );
     }
 
@@ -902,9 +906,12 @@ export class TowerRenderer {
     modifier: PieceModifier | null = null,
     scale = 1,
     rotationLocked = false,
-    dizzy = false
+    dizzy = false,
+    vineWrapped = false
   ): void {
-    const palette = modifier ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind];
+    // 藤蔓保留原方塊石磚配色再纏繞常春藤貼圖，其餘詞綴使用專屬配色
+    const palette =
+      modifier && modifier !== 'vine' ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind];
     const cells = PIECE_CELLS[kind];
     const cellSize = BLOCK_SIZE * scale;
 
@@ -915,12 +922,12 @@ export class TowerRenderer {
 
     // 輕微投影增加立體層次（省效能模式關閉 shadowBlur 大幅降低 GPU 負擔）
     if (!lowFx) {
-      if (modifier === 'vine') {
+      if (vineWrapped) {
         ctx.shadowColor = 'rgba(74, 222, 128, 0.5)';
       } else if (modifier === 'ice') {
         ctx.shadowColor = 'rgba(125, 211, 252, 0.55)';
       } else if (modifier === 'bouncy') {
-        ctx.shadowColor = 'rgba(244, 114, 182, 0.5)';
+        ctx.shadowColor = 'rgba(244, 114, 182, 0.6)';
       } else if (scale > 1.5 || dizzy) {
         ctx.shadowColor = 'rgba(192, 132, 252, 0.55)';
       } else {
@@ -930,7 +937,7 @@ export class TowerRenderer {
       ctx.shadowOffsetY = isActive ? 0 : 3;
     }
 
-    for (const cell of cells) {
+    cells.forEach((cell, idx) => {
       const cx = cell.x * cellSize;
       const cy = cell.y * cellSize;
       drawStyledCell(ctx, cx, cy, cellSize, palette, isMoving);
@@ -947,9 +954,20 @@ export class TowerRenderer {
         ctx.restore();
       } else if (modifier === 'bouncy') {
         ctx.save();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
         ctx.beginPath();
-        ctx.arc(cx - cellSize * 0.18, cy - cellSize * 0.18, cellSize * 0.11, 0, Math.PI * 2);
+        ctx.ellipse(
+          cx - cellSize * 0.17,
+          cy - cellSize * 0.19,
+          cellSize * 0.14,
+          cellSize * 0.09,
+          -0.6,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx - cellSize * 0.02, cy - cellSize * 0.27, cellSize * 0.045, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       } else if (modifier === 'rock') {
@@ -963,7 +981,12 @@ export class TowerRenderer {
         ctx.fill();
         ctx.restore();
       }
-    }
+
+      // 常春藤纏繞貼圖（枝條、青苔與小葉片）
+      if (vineWrapped) {
+        drawVineOverlayOnCell(ctx, cx, cy, cellSize, idx);
+      }
+    });
 
     // 巨型化暗紫描邊警示
     if (scale > 1.5 && isActive) {
@@ -985,20 +1008,23 @@ export class TowerRenderer {
 
     ctx.restore();
 
-    // 鎖定旋轉 / 隨機亂轉狀態小徽章（不跟著方塊旋轉，保持正向易讀）
-    if (isActive && (rotationLocked || dizzy)) {
+    // 鎖定旋轉 / 隨機亂轉 / 彈力氣球狀態小徽章（不跟著方塊旋轉，保持正向易讀）
+    if (isActive && (rotationLocked || dizzy || modifier === 'bouncy')) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0.45, alpha);
+      ctx.globalAlpha = Math.max(0.5, alpha);
       ctx.font = `700 ${Math.round(16 * Math.min(1.4, scale))}px "Fredoka", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const label = rotationLocked && dizzy ? '🔒🌀' : rotationLocked ? '🔒' : '🌀';
-      ctx.fillText(label, x, y);
+      const parts: string[] = [];
+      if (rotationLocked) parts.push('🔒');
+      if (dizzy) parts.push('🌀');
+      if (modifier === 'bouncy') parts.push('🫧');
+      ctx.fillText(parts.join(''), x, y);
       ctx.restore();
     }
   }
 
-  /** 繪製白魔法「浮島」靜態魔法石台 */
+  /** 繪製白魔法「浮島」精緻倒錐形懸浮小島（頂面平整對齊物理碰撞盒） */
   private drawFloatingIslands(
     ctx: CanvasRenderingContext2D,
     islands: FloatingIslandSnapshot[],
@@ -1006,43 +1032,114 @@ export class TowerRenderer {
   ): void {
     for (const isl of islands) {
       const left = isl.cx - isl.w / 2;
+      const right = isl.cx + isl.w / 2;
       const top = isl.topY;
+      const coneDepth = Math.round(isl.h * 1.9);
+      const bob = Math.sin(this.elapsed * 2.6 + isl.id) * 2.8;
       ctx.save();
 
       // 底部魔法漂浮微光
       if (!lowFx) {
         const glow = ctx.createRadialGradient(
           isl.cx,
-          top + isl.h + 4,
+          top + coneDepth * 0.72,
           4,
           isl.cx,
-          top + isl.h + 8,
-          isl.w * 0.55
+          top + coneDepth * 0.75,
+          isl.w * 0.62
         );
-        glow.addColorStop(0, 'rgba(167, 243, 208, 0.55)');
-        glow.addColorStop(1, 'rgba(167, 243, 208, 0)');
+        glow.addColorStop(0, 'rgba(110, 231, 183, 0.58)');
+        glow.addColorStop(0.55, 'rgba(56, 189, 248, 0.22)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
         ctx.fillStyle = glow;
-        ctx.fillRect(left - 20, top + isl.h - 4, isl.w + 40, 32);
+        ctx.fillRect(left - 24, top + isl.h * 0.3, isl.w + 48, coneDepth + 24);
       }
 
-      // 石台本體
-      const grad = ctx.createLinearGradient(0, top, 0, top + isl.h);
-      grad.addColorStop(0, '#64748b');
-      grad.addColorStop(1, '#334155');
-      ctx.fillStyle = grad;
-      roundRect(ctx, left, top, isl.w, isl.h, 8);
+      // 倒錐形懸浮岩體主體
+      const rockGrad = ctx.createLinearGradient(0, top, 0, top + coneDepth);
+      rockGrad.addColorStop(0, '#78716c');
+      rockGrad.addColorStop(0.55, '#57534e');
+      rockGrad.addColorStop(1, '#292524');
+      ctx.fillStyle = rockGrad;
+      ctx.beginPath();
+      ctx.moveTo(left + 2, top + 6);
+      ctx.lineTo(right - 2, top + 6);
+      ctx.lineTo(right - 8, top + coneDepth * 0.45);
+      ctx.lineTo(isl.cx + isl.w * 0.2, top + coneDepth * 0.76);
+      ctx.lineTo(isl.cx + 2, top + coneDepth);
+      ctx.lineTo(isl.cx - isl.w * 0.18, top + coneDepth * 0.8);
+      ctx.lineTo(left + 10, top + coneDepth * 0.48);
+      ctx.closePath();
       ctx.fill();
 
-      // 頂部翠綠青苔草皮
-      ctx.fillStyle = '#4ade80';
-      roundRect(ctx, left + 1, top, isl.w - 2, Math.max(6, isl.h * 0.34), 6);
+      // 左側受光切面
+      ctx.fillStyle = 'rgba(214, 211, 209, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(left + 3, top + 8);
+      ctx.lineTo(isl.cx - 2, top + 8);
+      ctx.lineTo(isl.cx - isl.w * 0.1, top + coneDepth * 0.62);
+      ctx.lineTo(left + 11, top + coneDepth * 0.46);
+      ctx.closePath();
       ctx.fill();
 
-      // 外框線
-      ctx.strokeStyle = '#0f172a';
+      // 右側暗面陰影
+      ctx.fillStyle = 'rgba(12, 10, 9, 0.32)';
+      ctx.beginPath();
+      ctx.moveTo(isl.cx + 4, top + 8);
+      ctx.lineTo(right - 3, top + 8);
+      ctx.lineTo(right - 9, top + coneDepth * 0.45);
+      ctx.lineTo(isl.cx + 2, top + coneDepth - 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // 岩體外框線
+      ctx.strokeStyle = '#1c1917';
       ctx.lineWidth = 2;
-      roundRect(ctx, left, top, isl.w, isl.h, 8);
+      ctx.beginPath();
+      ctx.moveTo(left + 2, top + 6);
+      ctx.lineTo(right - 2, top + 6);
+      ctx.lineTo(right - 8, top + coneDepth * 0.45);
+      ctx.lineTo(isl.cx + isl.w * 0.2, top + coneDepth * 0.76);
+      ctx.lineTo(isl.cx + 2, top + coneDepth);
+      ctx.lineTo(isl.cx - isl.w * 0.18, top + coneDepth * 0.8);
+      ctx.lineTo(left + 10, top + coneDepth * 0.48);
+      ctx.closePath();
       ctx.stroke();
+
+      // 頂部平整草皮（精準貼齊物理頂面 topY，下緣呈可愛波浪垂邊）
+      const grassGrad = ctx.createLinearGradient(0, top, 0, top + 12);
+      grassGrad.addColorStop(0, '#86efac');
+      grassGrad.addColorStop(0.45, '#4ade80');
+      grassGrad.addColorStop(1, '#16a34a');
+      ctx.fillStyle = grassGrad;
+      ctx.beginPath();
+      ctx.moveTo(left + 3, top);
+      ctx.lineTo(right - 3, top);
+      ctx.quadraticCurveTo(right + 1, top, right + 1, top + 5);
+      ctx.quadraticCurveTo(right - 6, top + 13, isl.cx + isl.w * 0.22, top + 9);
+      ctx.quadraticCurveTo(isl.cx + isl.w * 0.06, top + 14, isl.cx - isl.w * 0.08, top + 9);
+      ctx.quadraticCurveTo(isl.cx - isl.w * 0.28, top + 14, left - 1, top + 6);
+      ctx.quadraticCurveTo(left - 1, top, left + 3, top);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // 底下兩顆上下緩緩漂浮的魔法小碎石
+      const rocks = [
+        { rx: isl.cx - isl.w * 0.26, ry: top + coneDepth + 2 + bob, r: 4 },
+        { rx: isl.cx + isl.w * 0.24, ry: top + coneDepth + 6 - bob * 0.8, r: 3 },
+      ];
+      for (const rk of rocks) {
+        ctx.fillStyle = '#57534e';
+        ctx.strokeStyle = '#1c1917';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(rk.rx, rk.ry, rk.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
 
       ctx.restore();
     }
@@ -1095,7 +1192,7 @@ export class TowerRenderer {
     ctx.restore();
   }
 
-  /** 繪製白魔法「藤蔓」約束連線與小葉片 */
+  /** 繪製白魔法「藤蔓」雙股交錯攀附連線與多片葉子 */
   private drawVineLinks(
     ctx: CanvasRenderingContext2D,
     vines: VineLinkSnapshot[],
@@ -1104,39 +1201,64 @@ export class TowerRenderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const v of vines) {
-      const mx = (v.x1 + v.x2) / 2;
-      const my = (v.y1 + v.y2) / 2;
       const dx = v.x2 - v.x1;
       const dy = v.y2 - v.y1;
       const len = Math.max(1, Math.hypot(dx, dy));
       const nx = -dy / len;
       const ny = dx / len;
-      const bend = Math.min(10, len * 0.12);
+      const baseAngle = Math.atan2(dy, dx);
+      const amp = Math.min(8, len * 0.14);
 
-      // 深綠描邊
+      const cp1x = v.x1 + dx * 0.33 + nx * amp;
+      const cp1y = v.y1 + dy * 0.33 + ny * amp;
+      const cp2x = v.x1 + dx * 0.67 - nx * amp;
+      const cp2y = v.y1 + dy * 0.67 - ny * amp;
+
+      // 主藤蔓（深綠描邊＋翠綠亮心）
       ctx.strokeStyle = '#14532d';
-      ctx.lineWidth = isCompact ? 3.5 : 5;
+      ctx.lineWidth = isCompact ? 3.2 : 5.2;
       ctx.beginPath();
       ctx.moveTo(v.x1, v.y1);
-      ctx.quadraticCurveTo(mx + nx * bend, my + ny * bend, v.x2, v.y2);
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, v.x2, v.y2);
       ctx.stroke();
 
-      // 翠綠藤蔓本體
-      ctx.strokeStyle = '#4ade80';
-      ctx.lineWidth = isCompact ? 1.8 : 2.6;
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = isCompact ? 1.6 : 2.6;
       ctx.beginPath();
       ctx.moveTo(v.x1, v.y1);
-      ctx.quadraticCurveTo(mx + nx * bend, my + ny * bend, v.x2, v.y2);
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, v.x2, v.y2);
       ctx.stroke();
 
-      // 中點小葉片
       if (!isCompact) {
-        const lx = mx + nx * bend * 0.6;
-        const ly = my + ny * bend * 0.6;
-        ctx.fillStyle = '#86efac';
+        // 交錯細藤蔓
+        ctx.strokeStyle = '#15803d';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.ellipse(lx + nx * 4, ly + ny * 4, 4.2, 2.2, Math.atan2(dy, dx) + 0.6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(v.x1, v.y1);
+        ctx.bezierCurveTo(
+          v.x1 + dx * 0.33 - nx * amp * 0.75,
+          v.y1 + dy * 0.33 - ny * amp * 0.75,
+          v.x1 + dx * 0.67 + nx * amp * 0.75,
+          v.y1 + dy * 0.67 + ny * amp * 0.75,
+          v.x2,
+          v.y2
+        );
+        ctx.stroke();
+
+        // 沿途點綴葉片
+        const leafStops = [0.28, 0.52, 0.76];
+        leafStops.forEach((s, i) => {
+          const side = i % 2 === 0 ? 1 : -1;
+          const lx = v.x1 + dx * s + nx * side * (amp * 0.5 + 3.5);
+          const ly = v.y1 + dy * s + ny * side * (amp * 0.5 + 3.5);
+          ctx.fillStyle = i === 1 ? '#86efac' : '#4ade80';
+          ctx.strokeStyle = '#14532d';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(lx, ly, 4.8, 2.5, baseAngle + side * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
       }
     }
     ctx.restore();
@@ -1381,6 +1503,71 @@ function drawStyledCell(
   ctx.lineWidth = Math.max(1.4, size * 0.05);
   roundRect(ctx, x + pad, y + pad, inner, inner, 4);
   ctx.stroke();
+
+  ctx.restore();
+}
+
+/** 在單一方格石磚表面繪製常春藤纏繞枝條、青苔與葉片貼圖 */
+function drawVineOverlayOnCell(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  seedIdx: number
+): void {
+  const half = size / 2;
+  const flip = seedIdx % 2 === 0 ? 1 : -1;
+  ctx.save();
+  ctx.shadowColor = 'transparent';
+  ctx.translate(cx, cy);
+  ctx.scale(flip, 1);
+
+  // 角落柔和水苔
+  ctx.fillStyle = 'rgba(22, 163, 74, 0.34)';
+  ctx.beginPath();
+  ctx.arc(-half + size * 0.2, -half + size * 0.2, size * 0.2, 0, Math.PI * 2);
+  ctx.arc(half - size * 0.22, half - size * 0.2, size * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 斜向纏繞藤蔓枝條（深綠底＋亮綠芯）
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#14532d';
+  ctx.lineWidth = Math.max(2.4, size * 0.085);
+  ctx.beginPath();
+  ctx.moveTo(-half + 3, half * 0.45);
+  ctx.bezierCurveTo(-size * 0.1, size * 0.1, size * 0.08, -size * 0.22, half - 3, -half * 0.55);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = Math.max(1.2, size * 0.042);
+  ctx.beginPath();
+  ctx.moveTo(-half + 3, half * 0.45);
+  ctx.bezierCurveTo(-size * 0.1, size * 0.1, size * 0.08, -size * 0.22, half - 3, -half * 0.55);
+  ctx.stroke();
+
+  // 兩片小葉片
+  const lr = Math.max(2.8, size * 0.11);
+  ctx.fillStyle = '#4ade80';
+  ctx.strokeStyle = '#14532d';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.ellipse(-size * 0.14, size * 0.02, lr, lr * 0.52, -0.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#86efac';
+  ctx.beginPath();
+  ctx.ellipse(size * 0.16, -size * 0.06, lr * 0.9, lr * 0.48, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // 偶爾點綴一朵迷你小黃花
+  if (seedIdx === 1) {
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(size * 0.02, -size * 0.18, Math.max(1.8, size * 0.055), 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
