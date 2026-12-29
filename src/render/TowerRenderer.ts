@@ -888,6 +888,17 @@ export class TowerRenderer {
     ctx.lineTo(rightX, endY);
     ctx.stroke();
 
+    const remaining = active.tuckRemainingRatio ?? 0;
+    if (remaining > 0) {
+      const width = Math.min(BLOCK_SIZE, rightX - leftX);
+      const x = active.x - width / 2;
+      const y = startY - 11;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.fillRect(x - 2, y - 2, width + 4, 8);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(x, y, width * remaining, 4);
+    }
+
     ctx.restore();
   }
 

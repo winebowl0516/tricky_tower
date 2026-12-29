@@ -351,7 +351,7 @@ export class TowerEngine {
 
     // 細分掃描：能移多少就移多少（讓 8px / 16px 的微縫也能貼進去）
     let bestX = startX;
-    const steps = 10;
+    const steps = piece.lockTimer > 0 ? Math.ceil(Math.abs(desired - startX)) : 10;
     let blockedBody: Matter.Body | null = null;
     for (let i = 1; i <= steps; i++) {
       const testX = startX + ((desired - startX) * i) / steps;
@@ -374,7 +374,7 @@ export class TowerEngine {
     }
   }
 
-  /** 旋轉 90°（1 順時針，-1 逆時針），內建水平與微幅上抬 Wall Kick 方便卡進凹槽 */
+  /** 旋轉 90°。接觸支撐後優先尋找附近能旋入的窄縫，再嘗試較大的踢牆位移。 */
   rotate(dir: -1 | 1): void {
     this.tryRotate(dir, false);
   }
@@ -389,32 +389,40 @@ export class TowerEngine {
 
     const piece = this.active;
     const nextRot = (piece.rotationSteps + dir + 4) % 4;
+    const nextAngle = nextRot * HALF_PI;
+    const bounds = getPieceLocalBounds(piece.kind, nextAngle, piece.scale);
+    const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
+    const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
+    const grounded = piece.lockTimer > 0;
     const kickScale = piece.scale;
-    const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map((v) => v * kickScale);
-    const yKickOffsets = [0, -6, -12].map((v) => v * kickScale);
+    const xKickOffsets = [0];
+    if (grounded) {
+      for (let offset = 1; offset <= CONTROL.tuckKickMaxPx * kickScale; offset++) {
+        xKickOffsets.push(dir * offset, -dir * offset);
+      }
+    }
+    xKickOffsets.push(...[-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map((v) => v * HALF_BLOCK * kickScale));
+    const yKickOffsets = grounded ? [0, -3, -6, -9, -12] : [0, -6, -12];
 
     for (const ky of yKickOffsets) {
       for (const kx of xKickOffsets) {
-        const testX = piece.x + kx * HALF_BLOCK;
-        const testY = piece.y + ky;
-        const bounds = getPieceLocalBounds(piece.kind, nextRot * HALF_PI, piece.scale);
-        if (testX + bounds.minX < -PLAYFIELD_HALF_WIDTH || testX + bounds.maxX > PLAYFIELD_HALF_WIDTH) {
+        const testX = piece.x + kx;
+        const testY = piece.y + ky * kickScale;
+        if (testX < minCenterX || testX > maxCenterX) {
           continue;
         }
         if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) {
           // 踢牆的位移與旋轉一起生效，避免在原地用新角度穿進旁邊的方塊。
-          if (kx !== 0 || ky !== 0) {
+          if (grounded || kx !== 0 || ky !== 0) {
             piece.x = piece.prevX = testX;
             piece.y = piece.prevY = testY;
-            piece.angle = piece.prevAngle = nextRot * HALF_PI;
+            piece.angle = piece.prevAngle = nextAngle;
           }
           piece.rotationSteps = nextRot;
           const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot, piece.scale);
-          const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
-          const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
           const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
-          // 若對齊半格後會撞到，就直接保留可旋轉進去的 testX（方便塞進歪斜凹槽）
-          piece.targetX = this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true, piece.scale)
+          // 旋入窄縫後留在實際找到的位置，避免重新對齊半格時把方塊拉出缺口。
+          piece.targetX = grounded || this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true, piece.scale)
             ? testX
             : clampedAligned;
           this.tryRefreshLockDelay();
@@ -522,6 +530,9 @@ export class TowerEngine {
         rotationSteps: this.active.rotationSteps,
         isHardDropping: this.active.isHardDropping,
         isGrounded: this.active.lockTimer > 0,
+        tuckRemainingRatio: this.active.lockTimer > 0
+          ? Math.max(0, 1 - this.active.lockTimer / CONTROL.lockDelay)
+          : 0,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
         modifier: this.active.modifier,
         scale: this.active.scale,
@@ -712,7 +723,7 @@ export class TowerEngine {
       if (this.wouldCollide(piece.kind, piece.x, nextY, piece.rotationSteps, false, piece.scale)) {
         // 角落微幅滑導：若只差極小距離（≤ 6px）就能完全掉進洞口，順勢滑進去
         if (!piece.isHardDropping && piece.lockTimer === 0) {
-          const assistX = this.findCornerAssistX(piece.kind, piece.x, nextY, piece.rotationSteps, piece.scale);
+          const assistX = this.findCornerAssistX(piece, nextY);
           if (assistX !== null) {
             piece.x = assistX;
             piece.targetX = assistX;
@@ -741,7 +752,7 @@ export class TowerEngine {
           return;
         }
 
-        piece.lockTimer += dt * (this.softDropHeld ? 1.8 : 1.0);
+        piece.lockTimer += dt;
         if (piece.lockTimer >= CONTROL.lockDelay) {
           this.releaseActivePiece(false, fallSpeed);
         }
@@ -1177,7 +1188,7 @@ export class TowerEngine {
     return pushed;
   }
 
-  /** 檢查指定位置是否與任何障礙物存在超過 minDepth 的實質重疊（忽略極薄側面擦邊） */
+  /** 檢查指定位置是否與障礙物實質重疊（保留極薄側面擦邊） */
   private hasDeepOverlap(
     kind: PieceKind,
     x: number,
@@ -1198,7 +1209,7 @@ export class TowerEngine {
   private tryRefreshLockDelay(): void {
     if (!this.active) return;
     if (this.active.lockTimer > 0 && this.active.lockResets < CONTROL.maxLockResets) {
-      this.active.lockTimer = 0.02;
+      this.active.lockTimer = Number.EPSILON;
       this.active.lockResets += 1;
     }
   }
@@ -1212,24 +1223,25 @@ export class TowerEngine {
     Matter.Body.setVelocity(root, { x: nextVx, y: root.velocity.y });
   }
 
-  private findCornerAssistX(
-    kind: PieceKind,
-    x: number,
-    nextY: number,
-    rotationSteps: number,
-    scale = 1
-  ): number | null {
+  private findCornerAssistX(piece: ActivePieceState, nextY: number): number | null {
+    const { kind, x, y, rotationSteps, scale } = piece;
     const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI, scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
 
-    for (let offset = 1; offset <= CONTROL.cornerAssistMaxPx; offset++) {
+    let canSlideLeft = true;
+    let canSlideRight = true;
+    for (let offset = 1; offset <= CONTROL.cornerAssistMaxPx && (canSlideLeft || canSlideRight); offset++) {
       const leftX = x - offset;
-      if (leftX >= minCenterX && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false, scale)) {
+      const rightX = x + offset;
+      canSlideLeft = canSlideLeft && leftX >= minCenterX &&
+        !this.wouldCollide(kind, leftX, y, rotationSteps, true, scale);
+      canSlideRight = canSlideRight && rightX <= maxCenterX &&
+        !this.wouldCollide(kind, rightX, y, rotationSteps, true, scale);
+      if (canSlideLeft && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false, scale)) {
         return leftX;
       }
-      const rightX = x + offset;
-      if (rightX <= maxCenterX && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false, scale)) {
+      if (canSlideRight && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false, scale)) {
         return rightX;
       }
     }
