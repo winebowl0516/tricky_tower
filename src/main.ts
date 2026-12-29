@@ -2,14 +2,12 @@ import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
 import { challengeParams, getDailyChallenge, normalizeSeed, parseChallenge, type ChallengeConfig } from './core/challenge';
 import {
-  CONTROL,
   DARK_SPELL_META,
   FIXED_DT,
   LIGHT_SPELL_META,
   MAX_FRAME_DT,
   resolvePlatformChoice,
   RULES,
-  TUCK_PRACTICE,
 } from './core/constants';
 import { createRandomSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
@@ -20,7 +18,6 @@ import type {
   PlatformChoice,
   PlatformType,
   TowerSnapshot,
-  TuckPracticeTiming,
 } from './core/types';
 import { InputManager } from './input/InputManager';
 import {
@@ -148,8 +145,6 @@ const dailyPanel = getRequiredEl<HTMLElement>('daily-panel');
 const dailyDescription = getRequiredEl<HTMLElement>('daily-description');
 const dailyResult = getRequiredEl<HTMLElement>('daily-result');
 const btnDaily = getRequiredEl<HTMLButtonElement>('btn-daily');
-const btnTuckPractice = getRequiredEl<HTMLButtonElement>('btn-tuck-practice');
-const btnTuckTiming = getRequiredEl<HTMLButtonElement>('btn-tuck-timing');
 const btnRollSeed = getRequiredEl<HTMLButtonElement>('btn-roll-seed');
 const btnShare = getRequiredEl<HTMLButtonElement>('btn-share');
 const btnFinishPractice = getRequiredEl<HTMLButtonElement>('btn-finish-practice');
@@ -298,7 +293,7 @@ const engine = new TowerEngine(
       }
     },
     onNewBest: (heightMeters) => {
-      if (!mp.isInRoom() && !engine.getTuckPracticeTiming()) {
+      if (!mp.isInRoom()) {
         const cfg = engine.getConfig();
         if (cfg.mode === 'endless' && heightMeters > records.endlessBestMeters) {
           records.endlessBestMeters = heightMeters;
@@ -578,8 +573,6 @@ function hideAllOverlaySections(): void {
   overlayDesc.classList.remove('hidden');
 
   btnStart.classList.add('hidden');
-  btnTuckPractice.classList.add('hidden');
-  btnTuckTiming.classList.add('hidden');
   btnMpStart.classList.add('hidden');
   btnMpNextRound.classList.add('hidden');
   btnMpBackRoom.classList.add('hidden');
@@ -763,7 +756,6 @@ function showMenu(): void {
   overlaySeedRow.classList.remove('hidden');
   btnStart.classList.remove('hidden');
   btnStart.textContent = '開始練習';
-  btnTuckPractice.classList.remove('hidden');
   btnMultiplayer.classList.remove('hidden');
   btnLeaderboard.classList.remove('hidden');
   btnRestart.classList.remove('hidden');
@@ -1036,11 +1028,6 @@ function renderRoomPlayerList(room: RoomData): void {
 }
 
 function showSoloPause(): void {
-  const timing = engine.getTuckPracticeTiming();
-  if (timing) {
-    showTuckPracticeOverlay(timing);
-    return;
-  }
   screenState = 'paused';
   input.clearHeld();
   btnPause.textContent = '▶️';
@@ -1133,12 +1120,6 @@ function getSubmittableScore(
 }
 
 function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSnapshot): void {
-  const timing = engine.getTuckPracticeTiming();
-  if (timing) {
-    if (status === 'won') sound.playVictory();
-    showTuckPracticeOverlay(timing, status === 'won');
-    return;
-  }
   const scorePayload = status === 'finished' ? null : getSubmittableScore(status, snap);
 
   // 聯機模式
@@ -1610,25 +1591,6 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     platformType: config.platformType,
     magicEnabled: DEBUG_MAGIC,
   });
-  beginSoloRound();
-}
-
-function startTuckPractice(timing: TuckPracticeTiming): void {
-  if (mp.isInRoom()) return;
-  input.clearHeld();
-  activeDailyDate = null;
-  engine.startTuckPractice(timing);
-  beginSoloRound();
-}
-
-function restartSoloRound(): void {
-  if (mp.isInRoom() || !['playing', 'paused', 'result'].includes(screenState)) return;
-  const timing = engine.getTuckPracticeTiming();
-  if (timing) startTuckPractice(timing);
-  else startSoloRound(!activeDailyDate && shouldAutoRollRandomSeed());
-}
-
-function beginSoloRound(): void {
   lastNextKind = null;
   brokeRecordThisRound = false;
   accumulator = 0;
@@ -1640,31 +1602,9 @@ function beginSoloRound(): void {
   syncHud();
 }
 
-function showTuckPracticeOverlay(timing: TuckPracticeTiming, won?: boolean): void {
-  const finished = won !== undefined;
-  const relaxed = timing === 'relaxed';
-  screenState = finished ? 'result' : 'paused';
-  input.clearHeld();
-  hideAllOverlaySections();
-  overlay.classList.remove('hidden');
-  overlayBadge.textContent = '塞塊練習';
-  overlayBadge.className = won ? 'badge badge-win' : 'badge';
-  overlayTitle.textContent = finished ? (won ? '成功塞進去了！' : '再試一次') : '練習暫停';
-  overlaySubtitle.textContent = relaxed
-    ? `慢速練習 · 塞入時機 ${TUCK_PRACTICE.relaxedInputWindow} 秒`
-    : `實戰節奏 · 塞入時機 ${CONTROL.tuckInputWindow} 秒`;
-  overlayDesc.textContent = won
-    ? '長條已從側邊塞到上蓋底下。你可以原地重練，或切換練習節奏。'
-    : '長條在側邊入口左側。靠近入口時輕點右鍵一次，讓它橫移到上蓋底下。';
-  btnStart.textContent = finished ? '再試一次' : '繼續練習';
-  btnStart.classList.remove('hidden');
-  btnTuckTiming.textContent = relaxed ? '切換到實戰節奏' : '切換到慢速練習';
-  btnTuckTiming.classList.remove('hidden');
-  btnMenu.classList.remove('hidden');
-  btnPause.textContent = finished ? '⏸️' : '▶️';
-  if (!document.hidden) btnStart.focus({ preventScroll: true });
-  syncHud();
-  needsIdleRedraw = true;
+function restartSoloRound(): void {
+  if (mp.isInRoom() || !['playing', 'paused', 'result'].includes(screenState)) return;
+  startSoloRound(!activeDailyDate && shouldAutoRollRandomSeed());
 }
 
 function resumeSoloRound(): void {
@@ -1687,26 +1627,22 @@ function handlePauseKey(): void {
 
 function syncHud(): void {
   const snap = engine.getSnapshot(1);
-  const tuckPractice = engine.getTuckPracticeTiming();
   const inMp = mp.isInRoom();
   const room = mp.getCurrentRoom();
 
   const platSuffix = snap.platformType !== 'normal' ? ` · ${getPlatformLabel(snap.platformType)}` : '';
-  appEl.classList.toggle('tuck-practice', tuckPractice !== null);
-  hudModeBadge.textContent = tuckPractice
-    ? '塞塊練習'
-    : inMp && room
+  hudModeBadge.textContent = inMp && room
       ? `R${room.roundId || 1} · ${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`
       : `${activeDailyDate ? '📅 每日 · ' : ''}${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`;
-  hudSeedLabel.textContent = tuckPractice ? '節奏' : inMp ? '房號' : '種子';
-  hudSeed.textContent = tuckPractice ? (tuckPractice === 'relaxed' ? '慢速' : '實戰') : inMp && room ? room.code : snap.seed;
+  hudSeedLabel.textContent = inMp ? '房號' : '種子';
+  hudSeed.textContent = inMp && room ? room.code : snap.seed;
   if (!inMp) {
     inputSeed.placeholder = snap.seed;
   }
   hudPlaced.textContent = String(snap.placedCount);
   hudDropped.textContent = String(snap.droppedCount);
   hudTimer.textContent = formatTime(snap.elapsedSeconds);
-  cardBest.classList.toggle('hidden', inMp || tuckPractice !== null);
+  cardBest.classList.toggle('hidden', inMp);
 
   if (snap.mode === 'race') {
     hudHeightLabel.textContent = '目前高度';
@@ -1768,14 +1704,7 @@ function syncHud(): void {
 
   // 益智模式用同一個提示位置顯示掉落懲罰。
   const h = snap.hazard;
-  if (screenState === 'playing' && tuckPractice) {
-    const active = snap.active;
-    const hint = active && active.targetX < TUCK_PRACTICE.openingLeft
-      ? '靠近側邊入口時輕點 → 一次'
-      : '讓長條從側邊滑進上蓋底下';
-    if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
-    hazardBanner.classList.remove('hidden', 'is-active');
-  } else if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&
+  if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&
       performance.now() < puzzleDropNoticeUntil) {
     hazardBanner.classList.remove('hidden');
     hazardBanner.classList.add('is-active');
@@ -2072,16 +2001,9 @@ btnStart.addEventListener('click', () => {
     toggleMpMatchMenu();
   } else if (screenState === 'paused') {
     resumeSoloRound();
-  } else if (engine.getTuckPracticeTiming()) {
-    restartSoloRound();
   } else {
     startSoloRound(false);
   }
-});
-btnTuckPractice.addEventListener('click', () => startTuckPractice('relaxed'));
-btnTuckTiming.addEventListener('click', () => {
-  const timing = engine.getTuckPracticeTiming();
-  if (timing) startTuckPractice(timing === 'relaxed' ? 'standard' : 'relaxed');
 });
 btnNewSeed.addEventListener('click', () => startSoloRound(true));
 btnFinishPractice.addEventListener('click', () => {

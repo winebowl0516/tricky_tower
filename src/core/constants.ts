@@ -345,16 +345,6 @@ export const CONTROL = {
   arrInterval: 0.036,
 } as const;
 
-/** 固定的側邊塞塊練習關卡，沿用一般模式的碰撞與鎖定流程。 */
-export const TUCK_PRACTICE = {
-  relaxedInputWindow: 2.5,
-  floorTopY: 0,
-  openingLeft: 0,
-  openingRight: 4.5 * BLOCK_SIZE,
-  openingHeight: BLOCK_SIZE,
-  startX: -2 * BLOCK_SIZE - 3,
-} as const;
-
 export interface PiecePalette {
   /** 主色 */
   base: string;

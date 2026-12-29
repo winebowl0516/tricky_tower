@@ -162,10 +162,6 @@ body,
   box-shadow: var(--glass-shadow);
 }
 
-.tuck-practice .next-box {
-  display: none;
-}
-
 .next-label {
   font-size: 11px;
   font-weight: 700;
