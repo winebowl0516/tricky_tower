@@ -3,7 +3,7 @@
  * 操作聲即時合成，招牌歡呼使用預載的短音檔。
  */
 export class SoundEngine {
-  private cheer: Promise<AudioBuffer | null> | null = null;
+  private readonly calls = new Map<'cheer' | 'fall' | 'cast', Promise<AudioBuffer | null>>();
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly lastPlayed = new Map<string, number>();
@@ -61,10 +61,13 @@ export class SoundEngine {
       comp.connect(this.ctx.destination);
       this.masterGain = gain;
       const context = this.ctx;
-      this.cheer = fetch(new URL('./hoo-chee.wav', import.meta.url))
+      const load = (url: URL) => fetch(url)
         .then(response => response.arrayBuffer())
         .then(bytes => context.decodeAudioData(bytes))
         .catch(() => null);
+      this.calls.set('cheer', load(new URL('./hoo-chee.wav', import.meta.url)));
+      this.calls.set('fall', load(new URL('./woo-wa.wav', import.meta.url)));
+      this.calls.set('cast', load(new URL('./hey-shoo.wav', import.meta.url)));
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -78,16 +81,24 @@ export class SoundEngine {
 
   /** 側塞短促俏皮，封頂稍微拉長，讓起音避開落地聲。 */
   playCheer(sealed: boolean): void {
+    this.playCall('cheer', sealed ? 0.94 : 1.08, sealed ? 0.39 : 0.31, sealed ? 0.09 : 0.045);
+  }
+
+  playSpellCall(dark: boolean): void {
+    this.playCall('cast', dark ? 0.96 : 1.09, 0.33, 0.015);
+  }
+
+  private playCall(key: 'cheer' | 'fall' | 'cast', rate: number, volume: number, delay: number): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.cheer) return;
-    const start = ctx.currentTime + (sealed ? 0.09 : 0.045);
-    void this.cheer.then(buffer => {
+    if (!ctx || (key === 'fall' && !this.ready(ctx, 'fallCall', 1.4))) return;
+    const start = ctx.currentTime + delay;
+    void this.calls.get(key)?.then(buffer => {
       if (!buffer || !this.enabled || ctx.currentTime > start + 0.15) return;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.playbackRate.value = sealed ? 0.94 : 1.08;
+      source.playbackRate.value = rate;
       const gain = ctx.createGain();
-      gain.gain.value = sealed ? 0.39 : 0.31;
+      gain.gain.value = volume;
       source.connect(gain);
       gain.connect(this.out(ctx));
       source.start(Math.max(start, ctx.currentTime));
@@ -120,6 +131,7 @@ export class SoundEngine {
   playDrop(): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.ready(ctx, 'drop', 0.18)) return;
+    this.playCall('fall', 0.92, 0.27, 0.02);
     this.tone(ctx, 290, 135, 0.22, 'sine', 0.08);
   }
 

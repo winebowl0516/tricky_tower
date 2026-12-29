@@ -399,6 +399,7 @@ const engine = new TowerEngine(
       sound.playMagicReady();
     },
     onLightSpellCast: ({ spell, x, y }) => {
+      sound.playSpellCall(false);
       sound.playLightSpell();
       const color =
         spell === 'vine'
@@ -835,6 +836,7 @@ function handleCastDark(): void {
       if (players.length <= 1) {
         const spell = engine.castDarkSpell();
         if (!spell) return;
+        sound.playSpellCall(true);
         engine.receiveDarkSpell(spell);
         sound.playDarkSpellHit();
         renderer.triggerShake(4.5);
@@ -849,6 +851,7 @@ function handleCastDark(): void {
     const spell = engine.castDarkSpell();
     if (!spell) return;
     const sent = mp.sendDarkSpell(spell);
+    sound.playSpellCall(true);
     sound.playDarkSpellCast();
     const meta = DARK_SPELL_META[spell];
     if (sent) {
@@ -862,6 +865,7 @@ function handleCastDark(): void {
   if (DEBUG_MAGIC) {
     const spell = engine.castDarkSpell();
     if (!spell) return;
+    sound.playSpellCall(true);
     engine.receiveDarkSpell(spell);
     sound.playDarkSpellHit();
     renderer.triggerShake(4.5);
