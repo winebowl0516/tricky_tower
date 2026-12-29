@@ -13,7 +13,7 @@ import {
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
-import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_CELLS, PIECE_COLLIDERS } from './pieces';
+import { getPieceLocalBounds, getPieceTopY, getRotatedCellOffsets, PIECE_COLLIDERS } from './pieces';
 import { createRandomSeed, PieceBag, SeededRng } from './rng';
 import type {
   ActivePieceSnapshot,
@@ -1459,7 +1459,8 @@ export class TowerEngine {
     this.puzzleScore = 0;
 
     for (const item of this.stacked) {
-      const topY = this.getPuzzlePieceTopY(item);
+      const { y, angle } = this.getPieceWorldTransform(item);
+      const topY = getPieceTopY(item.kind, y, angle, item.scale);
       highestTopY = Math.min(highestTopY, topY);
       // 藤蔓融合後仍按個別方塊的外緣計分與判定，避免整團一起被判出界。
       if (topY >= laserY - 1e-6) {
@@ -1479,20 +1480,6 @@ export class TowerEngine {
     const towerTopMeters = -highestTopY / PIXELS_PER_METER;
     const requestedDescent = dropped > 0 ? dropped * RULES.puzzleDropPenaltyMeters : RULES.puzzleDropRate * dt;
     this.puzzleLaserMeters -= Math.min(requestedDescent, Math.max(0, this.puzzleLaserMeters - towerTopMeters));
-  }
-
-  private getPuzzlePieceTopY(item: StackedPiece): number {
-    const { y, angle } = this.getPieceWorldTransform(item);
-    const sin = Math.sin(angle);
-    const cos = Math.cos(angle);
-    const unit = BLOCK_SIZE * item.scale;
-    const halfHeight = unit * (Math.abs(sin) + Math.abs(cos)) / 2;
-    let topY = Infinity;
-    for (const cell of PIECE_CELLS[item.kind]) {
-      const cellY = y + unit * (cell.x * sin + cell.y * cos);
-      topY = Math.min(topY, cellY - halfHeight);
-    }
-    return topY;
   }
 
   private finishRound(result: 'won' | 'lost', reason: RoundEndReason): void {

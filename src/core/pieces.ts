@@ -145,3 +145,17 @@ export function getPieceLocalBounds(
   }
   return { minX, maxX, minY, maxY };
 }
+
+/** 方塊旋轉後的實際最高點，包含每一格旋轉後突出的四角。 */
+export function getPieceTopY(kind: PieceKind, y: number, angle: number, scale: number): number {
+  const sin = Math.sin(angle);
+  const cos = Math.cos(angle);
+  const unit = BLOCK_SIZE * scale;
+  const halfHeight = unit * (Math.abs(sin) + Math.abs(cos)) / 2;
+  let topY = Infinity;
+  for (const cell of PIECE_CELLS[kind]) {
+    const cellY = y + unit * (cell.x * sin + cell.y * cos);
+    topY = Math.min(topY, cellY - halfHeight);
+  }
+  return topY;
+}

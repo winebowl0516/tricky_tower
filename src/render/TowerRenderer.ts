@@ -18,6 +18,10 @@ import type {
   TowerSnapshot,
   VineLinkSnapshot,
 } from '../core/types';
+import { getCountedPieces, type RoundScene } from './roundScene';
+
+const SCORED_STONE = { base: '#22d3ee', light: '#cffafe', dark: '#0e7490', border: '#155e75', accent: '#ecfeff' };
+const CROWN_STONE = { base: '#ecac42', light: '#fff0b7', dark: '#a45923', border: '#6e3919', accent: '#fef3c7' };
 
 interface Particle {
   x: number;
@@ -50,6 +54,7 @@ export interface RenderOptions {
   lowFx: boolean;
   /** 迷你對手畫布模式（固定 dpr=1、略過雲朵與標尺文字以節省效能） */
   compact?: boolean;
+  ending?: { scene: RoundScene; elapsed: number };
 }
 
 /**
@@ -214,37 +219,56 @@ export class TowerRenderer {
     const minScale = isCompact ? 0.16 : 0.56;
     const widthScale = this.width / desiredWorldWidth;
     const fittedScale = Math.min(1.18, Math.max(minScale, Math.min(widthScale, this.height / desiredWorldHeight)));
-    const scale = isCompact ? fittedScale : Math.min(fittedScale, widthScale);
+    let scale = isCompact ? fittedScale : Math.min(fittedScale, widthScale);
+    const ending = options.ending;
+    let cameraX = 0;
+    let cameraY = snapshot.cameraTargetY;
+    let anchorY = this.height * (isCompact ? 0.76 : 0.72);
+
+    if (ending) {
+      const { bounds } = ending.scene;
+      const top = Math.min(42, this.height * 0.1);
+      const bottom = Math.min(126, this.height * 0.27);
+      const targetScale = Math.min(
+        scale,
+        this.width * 0.88 / (bounds.right - bounds.left),
+        (this.height - top - bottom) / (bounds.bottom - bounds.top)
+      );
+      const ease = 1 - (1 - Math.min(1, ending.elapsed / 0.92)) ** 3;
+      scale += (targetScale - scale) * ease;
+      cameraX = (bounds.left + bounds.right) / 2 * ease;
+      cameraY += ((bounds.top + bounds.bottom) / 2 - cameraY) * ease;
+      anchorY += ((top + this.height - bottom) / 2 - anchorY) * ease;
+    }
 
     // 鏡頭震動
-    const shakeX = !isCompact && this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
-    const shakeY = !isCompact && this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
-
-    // 鏡頭錨點放在畫面下方 72%（讓塔頂穩穩停在下三分之一，上方整片皆為寬敞下落操控區）
-    const anchorY = this.height * (isCompact ? 0.76 : 0.72);
+    const shake = !ending && !isCompact && this.shakeIntensity > 0 ? this.shakeIntensity : 0;
+    const shakeX = shake ? (Math.random() - 0.5) * 2 * shake : 0;
+    const shakeY = shake ? (Math.random() - 0.5) * 2 * shake : 0;
 
     // 2. 遠景雲朵（帶視差捲動，迷你畫布略過以節省效能）
     if (!isCompact) {
-      this.drawClouds(ctx, snapshot.cameraTargetY, scale, anchorY);
+      this.drawClouds(ctx, cameraY, scale, anchorY);
     }
 
     // 進入世界座標系（x = 0 在畫面水平正中央）
     ctx.save();
     ctx.translate(this.width / 2 + shakeX, anchorY + shakeY);
     ctx.scale(scale, scale);
-    ctx.translate(0, -snapshot.cameraTargetY);
+    ctx.translate(-cameraX, -cameraY);
 
     // 3. 高度標尺背景線（每 5 公尺一條；競速模式跳過與終點線重疊的高度）
-    if (!isCompact) {
+    if (!isCompact && !ending) {
       this.drawAltitudeRuler(
         ctx,
-        snapshot.cameraTargetY,
+        cameraY,
         snapshot.mode === 'race' ? snapshot.raceTargetMeters : undefined
       );
     }
 
     // 4. 低處柔和海面
-    this.drawOcean(ctx);
+    this.drawOcean(ctx, ending ? Math.max(1200, this.width / (2 * scale) + Math.abs(cameraX) + 60) : 1200,
+      ending ? Math.max(615, cameraY + (this.height - anchorY) / scale) : 615);
 
     // 5. 城堡石造底座（依 platformSegments 繪製固定或程序化隨機地形）
     this.drawPlatform(
@@ -260,13 +284,13 @@ export class TowerRenderer {
     }
 
     // 6. 最高紀錄、目前有效高度線、魔法能量線、競速終點線與益智雷射死亡線
-    if (!isCompact) {
+    if (!isCompact && !ending) {
       this.drawHeightLines(ctx, snapshot);
       if (snapshot.magic.enabled && snapshot.mode !== 'puzzle') {
         this.drawMagicHeightLines(ctx, snapshot);
       }
     }
-    if (snapshot.mode === 'race') {
+    if (snapshot.mode === 'race' && !ending) {
       this.drawRaceFinishLine(ctx, snapshot);
     } else if (snapshot.mode === 'puzzle') {
       this.drawPuzzleLaserLine(ctx, snapshot, isCompact);
@@ -279,12 +303,15 @@ export class TowerRenderer {
       snapshot.active?.ghost && !isHolding
         ? 0.08 + 0.87 * (0.5 + 0.5 * Math.sin((this.elapsed / MAGIC.ghostPeriodSec) * Math.PI * 2))
         : 1;
-    if (options.showGuides && !isCompact && !isHolding && snapshot.active) {
+    if (!ending && options.showGuides && !isCompact && !isHolding && snapshot.active) {
       this.drawActiveGuides(ctx, snapshot.active, ghostAlpha);
     }
 
     // 8. 已堆疊的物理方塊
+    const counted = ending ? getCountedPieces(ending.scene, ending.elapsed) : 0;
     for (const piece of snapshot.stacked) {
+      const tallyIndex = ending?.scene.pieceOrder.get(piece.id);
+      const scored = tallyIndex !== undefined && tallyIndex < counted;
       this.drawTetromino(
         ctx,
         piece.kind,
@@ -295,11 +322,12 @@ export class TowerRenderer {
         !piece.stable,
         false,
         effectiveLowFx,
-        piece.modifier ?? null,
+        scored ? null : piece.modifier ?? null,
         piece.scale ?? 1,
         false,
         false,
-        Boolean(piece.vineWrapped || piece.modifier === 'vine')
+        !scored && Boolean(piece.vineWrapped || piece.modifier === 'vine'),
+        scored ? SCORED_STONE : undefined
       );
     }
 
@@ -309,7 +337,7 @@ export class TowerRenderer {
     }
 
     // 9. 正在空中操控的方塊（競速達標鎖定等待時淡化凍結提示不可操作）
-    if (snapshot.active) {
+    if (!ending && snapshot.active) {
       this.drawTetromino(
         ctx,
         snapshot.active.kind,
@@ -329,10 +357,12 @@ export class TowerRenderer {
     }
 
     // 10. 世界空間地圖干擾（閃電預警／劈落、以及精準遮住第 2~4 層的局部濃霧）
-    if (!isCompact && snapshot.hazard.kind === 'lightning' && snapshot.hazard.phase !== 'none') {
+    if (ending?.scene.cap) this.drawCrownLayer(ctx, ending.scene.cap, ending.elapsed);
+
+    if (!ending && !isCompact && snapshot.hazard.kind === 'lightning' && snapshot.hazard.phase !== 'none') {
       this.drawLightningWorld(ctx, snapshot, snapshot.cameraTargetY);
     }
-    if (!isCompact && snapshot.hazard.kind === 'fog' && snapshot.hazard.phase === 'active') {
+    if (!ending && !isCompact && snapshot.hazard.kind === 'fog' && snapshot.hazard.phase === 'active') {
       this.drawFogWorld(ctx, snapshot, effectiveLowFx);
     }
 
@@ -342,11 +372,33 @@ export class TowerRenderer {
     ctx.restore();
 
     // 12. 螢幕空間地圖干擾（陣風流線、濃霧霧帶、閃電白閃）
-    if (!isCompact) {
+    if (!ending && !isCompact) {
       this.drawHazardScreenEffects(ctx, snapshot, effectiveLowFx);
     }
 
     ctx.restore();
+  }
+
+  private drawCrownLayer(ctx: CanvasRenderingContext2D, cap: NonNullable<RoundScene['cap']>, elapsed: number): void {
+    const drop = Math.max(0, Math.min(1, (elapsed - 0.28) / 0.76));
+    const size = cap.width / Math.max(2, Math.round(cap.width / (BLOCK_SIZE * 0.61)));
+    const count = Math.round(cap.width / size);
+    const y = cap.y - size / 2 - (1 - drop * drop) * BLOCK_SIZE * 2.4;
+    for (let index = 0; index < count; index++) {
+      drawStyledCell(ctx, cap.x - cap.width / 2 + size * (index + 0.5), y, size, CROWN_STONE, false);
+    }
+
+    if (drop === 1) {
+      const flagBase = y - size / 2;
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(cap.x - 1.5, flagBase - BLOCK_SIZE * 0.9, 3, BLOCK_SIZE * 0.9);
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.moveTo(cap.x, flagBase - BLOCK_SIZE * 0.9);
+      ctx.lineTo(cap.x + BLOCK_SIZE * 0.65, flagBase - BLOCK_SIZE * 0.72);
+      ctx.lineTo(cap.x, flagBase - BLOCK_SIZE * 0.54);
+      ctx.fill();
+    }
   }
 
   /** 在右上角小畫布繪製下一個方塊預覽 */
@@ -522,7 +574,7 @@ export class TowerRenderer {
     ctx.restore();
   }
 
-  private drawOcean(ctx: CanvasRenderingContext2D): void {
+  private drawOcean(ctx: CanvasRenderingContext2D, halfWidth: number, bottom: number): void {
     const seaTop = 195;
     const grad = ctx.createLinearGradient(0, seaTop, 0, seaTop + 340);
     grad.addColorStop(0, '#0ea5e9');
@@ -532,12 +584,13 @@ export class TowerRenderer {
     ctx.save();
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(-1200, seaTop + 420);
-    for (let x = -1200; x <= 1200; x += 60) {
+    const step = Math.max(60, halfWidth / 20);
+    ctx.moveTo(-halfWidth, bottom);
+    for (let x = -halfWidth; x <= halfWidth; x += step) {
       const wave = Math.sin(x * 0.018 + this.elapsed * 2.1) * 6;
       ctx.lineTo(x, seaTop + wave);
     }
-    ctx.lineTo(1200, seaTop + 420);
+    ctx.lineTo(halfWidth, bottom);
     ctx.closePath();
     ctx.fill();
 
@@ -545,9 +598,9 @@ export class TowerRenderer {
     ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    for (let x = -1200; x <= 1200; x += 60) {
+    for (let x = -halfWidth; x <= halfWidth; x += step) {
       const wave = Math.sin(x * 0.018 + this.elapsed * 2.1) * 6;
-      if (x === -1200) ctx.moveTo(x, seaTop + wave);
+      if (x === -halfWidth) ctx.moveTo(x, seaTop + wave);
       else ctx.lineTo(x, seaTop + wave);
     }
     ctx.stroke();
@@ -905,11 +958,12 @@ export class TowerRenderer {
     scale = 1,
     rotationLocked = false,
     dizzy = false,
-    vineWrapped = false
+    vineWrapped = false,
+    paletteOverride?: typeof SCORED_STONE
   ): void {
     // 藤蔓保留原方塊石磚配色再纏繞常春藤貼圖，其餘詞綴使用專屬配色
     const palette =
-      modifier && modifier !== 'vine' ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind];
+      paletteOverride ?? (modifier && modifier !== 'vine' ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind]);
     const cells = PIECE_CELLS[kind];
     const cellSize = BLOCK_SIZE * scale;
 
@@ -941,7 +995,24 @@ export class TowerRenderer {
       drawStyledCell(ctx, cx, cy, cellSize, palette, isMoving);
 
       // 特殊詞綴細節點綴
-      if (modifier === 'ice') {
+      if (paletteOverride) {
+        const radius = cellSize * 0.27;
+        ctx.fillStyle = 'rgba(236, 254, 255, 0.64)';
+        ctx.beginPath();
+        ctx.moveTo(cx - radius, cy);
+        ctx.lineTo(cx, cy - radius);
+        ctx.lineTo(cx + radius, cy);
+        ctx.lineTo(cx, cy + radius);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(14, 116, 144, 0.61)';
+        ctx.beginPath();
+        ctx.moveTo(cx + radius, cy);
+        ctx.lineTo(cx, cy + radius);
+        ctx.lineTo(cx, cy);
+        ctx.closePath();
+        ctx.fill();
+      } else if (modifier === 'ice') {
         ctx.save();
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
         ctx.lineWidth = Math.max(1.5, cellSize * 0.05);

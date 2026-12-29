@@ -43,6 +43,7 @@ import {
   type SpellEvent,
 } from './net/types';
 import { TowerRenderer } from './render/TowerRenderer';
+import { createRoundScene, getCountedPieces, type RoundScene } from './render/roundScene';
 
 const STORAGE_RECORDS_KEY = 'tricky_tower_records_v2';
 const STORAGE_LOWFX_KEY = 'tricky_tower_low_fx_v1';
@@ -188,6 +189,11 @@ const lbPlatformPills = Array.from(document.querySelectorAll<HTMLButtonElement>(
 
 // 結算元素
 const resultPanel = getRequiredEl<HTMLElement>('result-panel');
+const roundScenePanel = getRequiredEl<HTMLElement>('round-scene');
+const roundSceneLabel = getRequiredEl<HTMLElement>('round-scene-label');
+const roundSceneValue = getRequiredEl<HTMLElement>('round-scene-value');
+const btnCloseRoundScene = getRequiredEl<HTMLButtonElement>('btn-close-round-scene');
+const btnViewRoundScene = getRequiredEl<HTMLButtonElement>('btn-view-round-scene');
 const resultNewRecord = getRequiredEl<HTMLElement>('result-new-record');
 const resultGrid = getRequiredEl<HTMLElement>('result-grid');
 const resultRanking = getRequiredEl<HTMLUListElement>('result-ranking');
@@ -246,6 +252,14 @@ let selectedRaceTarget: number = RULES.raceTargets[0];
 let selectedHazard: HazardLevel = 'normal';
 let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
+let roundScene: {
+  scene: RoundScene;
+  snapshot: TowerSnapshot;
+  startedAt: number;
+  viewing: boolean;
+  hold: boolean;
+} | null = null;
+let finishedLocalSnapshot: TowerSnapshot | null = null;
 let showGuides = loadPreference(STORAGE_GUIDES_KEY, true);
 let lowFx = loadPreference(STORAGE_LOWFX_KEY, matchMedia('(prefers-reduced-motion: reduce)').matches);
 let lastNextKind: PieceKind | null = null;
@@ -578,6 +592,7 @@ function hideAllOverlaySections(): void {
   btnMpBackRoom.classList.add('hidden');
   btnNewSeed.classList.add('hidden');
   btnFinishPractice.classList.add('hidden');
+  btnViewRoundScene.classList.add('hidden');
   btnShare.classList.add('hidden');
   btnMenu.classList.add('hidden');
   btnMultiplayer.classList.add('hidden');
@@ -734,6 +749,7 @@ function handleIncomingSpell(event: SpellEvent): void {
 }
 
 function showMenu(): void {
+  clearRoundScene();
   screenState = 'menu';
   activeDailyDate = null;
   mpMenuOpenDuringMatch = false;
@@ -772,6 +788,7 @@ function showLeaderboard(
   initialHazard?: HazardLevel,
   initialPlatform?: PlatformType
 ): void {
+  clearRoundScene();
   screenState = 'leaderboard';
   clearMpError();
   hideAllOverlaySections();
@@ -917,6 +934,7 @@ function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoar
 }
 
 function showMpLobby(): void {
+  clearRoundScene();
   screenState = 'mp-lobby';
   mpMenuOpenDuringMatch = false;
   countdownOverlay.classList.add('hidden');
@@ -942,6 +960,7 @@ function showMpLobby(): void {
 }
 
 function showMpRoom(room: RoomData): void {
+  clearRoundScene();
   screenState = 'mp-room';
   mpMenuOpenDuringMatch = false;
   countdownOverlay.classList.add('hidden');
@@ -1119,11 +1138,40 @@ function getSubmittableScore(
   return null;
 }
 
+function clearRoundScene(): void {
+  roundScene = null;
+  finishedLocalSnapshot = null;
+  appEl.classList.remove('viewing-round-scene');
+  roundScenePanel.classList.add('hidden');
+}
+
+function setRoundSceneView(viewing: boolean, hold = false): void {
+  if (!roundScene) return;
+  roundScene.viewing = viewing;
+  roundScene.hold = hold;
+  appEl.classList.toggle('viewing-round-scene', viewing);
+  roundScenePanel.classList.toggle('hidden', !viewing);
+  overlay.classList.toggle('hidden', viewing);
+  btnCloseRoundScene.textContent = hold ? '返回結算' : '查看結算';
+  if (viewing) btnCloseRoundScene.focus({ preventScroll: true });
+  else btnViewRoundScene.focus({ preventScroll: true });
+  needsIdleRedraw = true;
+}
+
+function startRoundScene(snapshot: TowerSnapshot): void {
+  const scene = createRoundScene(snapshot);
+  if (!scene) return;
+  roundScene = { scene, snapshot, startedAt: performance.now(), viewing: false, hold: false };
+  btnViewRoundScene.classList.remove('hidden');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setRoundSceneView(true);
+}
+
 function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSnapshot): void {
   const scorePayload = status === 'finished' ? null : getSubmittableScore(status, snap);
 
   // 聯機模式
   if (mp.isInRoom()) {
+    finishedLocalSnapshot = snap;
     mp.publishSnapshot(snap, true);
     if (scorePayload) {
       void submitScore(
@@ -1260,13 +1308,13 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     overlayBadge.textContent = '🧩 益智模式 · 鎖定結算';
     overlayBadge.className = 'badge badge-lose';
     overlayTitle.textContent = '挑戰結束！';
-    overlaySubtitle.textContent = '新放的方塊超過雷射線';
     overlayDesc.textContent = isNewRecord
       ? `太神啦！你成功塞進 ${snap.puzzleScore} 塊，創下益智模式新紀錄！`
       : '往低處橫向填滿，能在線下放進更多方塊。';
 
-    res1Label.textContent = '有效方塊';
-    res1Val.textContent = `${snap.puzzleScore} 塊`;
+    res1Label.textContent = '有效格數';
+    res1Val.textContent = `${snap.puzzleScore * 4} 格`;
+    overlaySubtitle.textContent = `新放的方塊超過雷射線 · 有效 ${snap.puzzleScore} 塊`;
     res2Label.textContent = '撐過時間';
     res2Val.textContent = formatTime(snap.elapsedSeconds);
     res3Label.textContent = '死亡線高度';
@@ -1289,6 +1337,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   }
 
   syncHud();
+  startRoundScene(snap);
   needsIdleRedraw = true;
 }
 
@@ -1310,7 +1359,7 @@ function showMpResult(room: RoomData): void {
   }
 
   hideAllOverlaySections();
-  overlay.classList.remove('hidden');
+  overlay.classList.toggle('hidden', roundScene?.viewing === true);
   resultPanel.classList.remove('hidden');
   resultGrid.classList.add('hidden');
   resultRanking.classList.remove('hidden');
@@ -1382,6 +1431,19 @@ function showMpResult(room: RoomData): void {
       : '等待房主開始下一回合…';
   }
   btnMpLeave.classList.remove('hidden');
+  if (!wasResult) {
+    const local = finishedLocalSnapshot ?? engine.getSnapshot(1);
+    if (room.mode === 'race' && room.winnerId !== myUid && room.winnerId) {
+      const winner = room.snapshots?.[room.winnerId];
+      if (winner) {
+        const snapshot = decodeCompactSnapshot(winner, room.mode, room.raceTargetMeters, local.platformType, room.seed);
+        startRoundScene({ ...snapshot, status: 'won' });
+      }
+    } else {
+      startRoundScene(local);
+    }
+  }
+  btnViewRoundScene.classList.toggle('hidden', roundScene === null);
   needsIdleRedraw = true;
 }
 
@@ -1402,6 +1464,7 @@ function handleRoomUpdate(room: RoomData | null): void {
 
   // status === 'playing'
   if (room.roundId !== activeRoundId) {
+    clearRoundScene();
     activeRoundId = room.roundId;
     mpMenuOpenDuringMatch = false;
     lastCountdownDisplay = '';
@@ -1562,6 +1625,7 @@ function syncOpponents(room: RoomData): void {
 
 function startSoloRound(useNewRandomSeed: boolean): void {
   if (mp.isInRoom()) return;
+  clearRoundScene();
   input.clearHeld();
   if (useNewRandomSeed) inputSeed.value = '';
   const nextSeed = useNewRandomSeed
@@ -1617,6 +1681,10 @@ function resumeSoloRound(): void {
 }
 
 function handlePauseKey(): void {
+  if (roundScene?.viewing) {
+    setRoundSceneView(false);
+    return;
+  }
   if (mp.isInRoom()) {
     toggleMpMatchMenu();
     return;
@@ -2006,6 +2074,8 @@ btnStart.addEventListener('click', () => {
   }
 });
 btnNewSeed.addEventListener('click', () => startSoloRound(true));
+btnViewRoundScene.addEventListener('click', () => setRoundSceneView(true, true));
+btnCloseRoundScene.addEventListener('click', () => setRoundSceneView(false));
 btnFinishPractice.addEventListener('click', () => {
   if (screenState === 'paused' && !mp.isInRoom() && engine.getConfig().mode === 'endless') {
     handleLocalRoundEnd('finished', engine.getSnapshot(1));
@@ -2272,6 +2342,29 @@ let accumulator = 0;
 function loop(now: number): void {
   const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
+
+  if (roundScene && (screenState === 'result' || screenState === 'mp-result')) {
+    const { scene, snapshot, viewing, hold, startedAt } = roundScene;
+    const animating = viewing && !hold;
+    const elapsed = animating ? Math.min(scene.duration, Math.max(0, (now - startedAt) / 1000)) : scene.duration;
+    if (viewing) {
+      const counted = getCountedPieces(scene, elapsed);
+      const label = scene.mode === 'puzzle' ? '已計入的格數'
+        : scene.mode === 'survival' ? '本局最高高度' : '競速塔頂';
+      const value = scene.mode === 'puzzle' ? `${scene.cellTotals[counted]} 格`
+        : scene.mode === 'survival' ? `${snapshot.bestHeightMeters.toFixed(1)} m`
+        : elapsed < 1.04 ? '蓋最後一層' : '封頂完成';
+      if (roundSceneLabel.textContent !== label) roundSceneLabel.textContent = label;
+      if (roundSceneValue.textContent !== value) roundSceneValue.textContent = value;
+      if (animating && elapsed >= scene.duration) setRoundSceneView(false);
+    }
+    if (animating || needsIdleRedraw) {
+      renderer.render(snapshot, frameDt, { showGuides: false, lowFx, ending: { scene, elapsed } });
+      needsIdleRedraw = false;
+    }
+    requestAnimationFrame(loop);
+    return;
+  }
 
   // 聯機 3-2-1 同步倒數
   if (screenState === 'mp-countdown') {

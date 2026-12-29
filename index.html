@@ -100,6 +100,12 @@
         <span id="countdown-text">3</span>
       </div>
 
+      <section id="round-scene" class="round-scene hidden" aria-label="回合收尾">
+        <p id="round-scene-label"></p>
+        <strong id="round-scene-value"></strong>
+        <button id="btn-close-round-scene" class="btn btn-secondary btn-compact" type="button">查看結算</button>
+      </section>
+
       <!-- 聯機等待其他玩家結算橫幅 -->
       <div id="spectate-banner" class="spectate-banner hidden"></div>
 
@@ -338,6 +344,7 @@
             <button id="btn-mp-back-room" class="btn btn-secondary hidden" type="button">回到等待室</button>
             <button id="btn-new-seed" class="btn btn-secondary" type="button">換個種子重來</button>
             <button id="btn-finish-practice" class="btn btn-secondary hidden" type="button">結束本局並看結算</button>
+            <button id="btn-view-round-scene" class="btn btn-secondary hidden" type="button">查看高塔</button>
             <button id="btn-share" class="btn btn-secondary hidden" type="button">分享這局挑戰</button>
             <div id="share-panel" class="share-panel hidden">
               <p id="share-status" role="status"></p>
