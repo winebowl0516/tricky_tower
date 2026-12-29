@@ -870,15 +870,15 @@ export class TowerRenderer {
     ctx.save();
     ctx.globalAlpha = Math.max(0.15, ghostAlpha);
 
-    // 淡色光柱區域（進入接觸滑步緩衝期時微微轉暖黃，提示還來得及橫向塞入或微調）
+    // 只有確認旁邊有窄縫、正在等待塞入指令時，落點輔助線才轉為暖黃。
     const beamGrad = ctx.createLinearGradient(0, startY, 0, endY);
-    beamGrad.addColorStop(0, active.isGrounded ? 'rgba(254, 240, 138, 0.28)' : 'rgba(255, 255, 255, 0.14)');
-    beamGrad.addColorStop(1, active.isGrounded ? 'rgba(254, 240, 138, 0.08)' : 'rgba(255, 255, 255, 0.03)');
+    beamGrad.addColorStop(0, active.canTuck ? 'rgba(254, 240, 138, 0.28)' : 'rgba(255, 255, 255, 0.14)');
+    beamGrad.addColorStop(1, active.canTuck ? 'rgba(254, 240, 138, 0.08)' : 'rgba(255, 255, 255, 0.03)');
     ctx.fillStyle = beamGrad;
     ctx.fillRect(leftX, startY, rightX - leftX, Math.max(0, endY - startY));
 
     // 左右兩條對齊虛線
-    ctx.strokeStyle = active.isGrounded ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 255, 255, 0.6)';
+    ctx.strokeStyle = active.canTuck ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
@@ -887,17 +887,6 @@ export class TowerRenderer {
     ctx.moveTo(rightX, startY);
     ctx.lineTo(rightX, endY);
     ctx.stroke();
-
-    const remaining = active.tuckRemainingRatio ?? 0;
-    if (remaining > 0) {
-      const width = Math.min(BLOCK_SIZE, rightX - leftX);
-      const x = active.x - width / 2;
-      const y = startY - 11;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-      ctx.fillRect(x - 2, y - 2, width + 4, 8);
-      ctx.fillStyle = '#fde047';
-      ctx.fillRect(x, y, width * remaining, 4);
-    }
 
     ctx.restore();
   }

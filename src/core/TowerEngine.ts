@@ -90,10 +90,8 @@ interface ActivePieceState {
   /** 顯示與平滑補間用角度（弧度） */
   angle: number;
   isHardDropping: boolean;
-  /** 接觸下方後的滑步緩衝計時器（秒），> 0 表示已接觸支撐 */
-  lockTimer: number;
-  /** 已因移動／旋轉重置緩衝的次數 */
-  lockResets: number;
+  /** 接觸側邊有缺口的台面時，僅等待塞入指令。 */
+  tuckContact: { y: number; timeLeft: number } | null;
   /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
   nudgeCooldown: number;
   modifier: PieceModifier | null;
@@ -353,8 +351,8 @@ export class TowerEngine {
     return this.tuckPracticeTiming;
   }
 
-  private getLockDelay(): number {
-    return this.tuckPracticeTiming === 'relaxed' ? TUCK_PRACTICE.relaxedLockDelay : CONTROL.lockDelay;
+  private getTuckInputWindow(): number {
+    return this.tuckPracticeTiming === 'relaxed' ? TUCK_PRACTICE.relaxedInputWindow : CONTROL.tuckInputWindow;
   }
 
   getConfig(): GameConfig {
@@ -379,10 +377,17 @@ export class TowerEngine {
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
     const limit = dir < 0 ? minCenterX : maxCenterX;
-    if (this.tryInsertIntoGap(piece, dir, limit)) {
+    const entrance = this.findTuckEntrance(piece, dir, limit);
+    if (entrance !== null) {
+      piece.x = piece.prevX = piece.targetX = entrance;
+      piece.y += CONTROL.tuckEntryDepthPx;
+      piece.prevY = piece.y;
+      piece.angle = piece.prevAngle = piece.rotationSteps * HALF_PI;
+      piece.tuckContact = null;
       this.events.onMove?.();
       return;
     }
+    if (piece.tuckContact && piece.tuckContact.timeLeft > 0) return;
     const startX = piece.targetX;
     const desired = Math.max(minCenterX, Math.min(maxCenterX, startX + dir * HALF_BLOCK));
 
@@ -404,7 +409,6 @@ export class TowerEngine {
 
     if (Math.abs(bestX - startX) > 0.2) {
       piece.targetX = bestX;
-      this.tryRefreshLockDelay();
       this.events.onMove?.();
     } else if (blockedBody && !blockedBody.isStatic && piece.nudgeCooldown <= 0) {
       // 溫和推擠旁邊的動態方塊，用來撐開極細微縫隙或把微歪的方塊輕輕推正
@@ -427,12 +431,12 @@ export class TowerEngine {
     if (this.active.kind === 'O') return false;
 
     const piece = this.active;
+    if (piece.tuckContact && piece.tuckContact.timeLeft > 0) return false;
     const nextRot = (piece.rotationSteps + dir + 4) % 4;
     const nextAngle = nextRot * HALF_PI;
     const bounds = getPieceLocalBounds(piece.kind, nextAngle, piece.scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-    const grounded = piece.lockTimer > 0;
     const kickScale = piece.scale;
     const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map(v => v * HALF_BLOCK * kickScale);
     const yKickOffsets = [0, -6, -12];
@@ -456,7 +460,7 @@ export class TowerEngine {
 
     const { x, y } = placement;
     // 踢牆的位移與旋轉一起生效，避免在原地用新角度穿進旁邊的方塊。
-    if (grounded || x !== piece.x || y !== piece.y) {
+    if (x !== piece.x || y !== piece.y) {
       piece.x = piece.prevX = x;
       piece.y = piece.prevY = y;
       piece.angle = piece.prevAngle = nextAngle;
@@ -464,11 +468,9 @@ export class TowerEngine {
     piece.rotationSteps = nextRot;
     const aligned = this.alignToHalfGrid(x, piece.kind, nextRot, piece.scale);
     const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
-    // 貼在支撐面旋轉後保留實際位置，避免對齊半格時擠到鄰塊。
-    piece.targetX = grounded || this.wouldCollide(piece.kind, clampedAligned, y, nextRot, true, piece.scale)
+    piece.targetX = this.wouldCollide(piece.kind, clampedAligned, y, nextRot, true, piece.scale)
       ? x
       : clampedAligned;
-    this.tryRefreshLockDelay();
     if (!ignoreLock) this.events.onRotate?.();
     return true;
   }
@@ -568,10 +570,7 @@ export class TowerEngine {
         angle: interpAngle,
         rotationSteps: this.active.rotationSteps,
         isHardDropping: this.active.isHardDropping,
-        isGrounded: this.active.lockTimer > 0,
-        tuckRemainingRatio: this.active.lockTimer > 0
-          ? Math.max(0, 1 - this.active.lockTimer / this.getLockDelay())
-          : 0,
+        canTuck: Boolean(this.active.tuckContact && this.active.tuckContact.timeLeft > 0),
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
         modifier: this.active.modifier,
         scale: this.active.scale,
@@ -687,8 +686,7 @@ export class TowerEngine {
       rotationSteps,
       angle,
       isHardDropping: false,
-      lockTimer: 0,
-      lockResets: 0,
+      tuckContact: null,
       nudgeCooldown: 0,
       modifier,
       scale,
@@ -718,12 +716,29 @@ export class TowerEngine {
     }
 
     const piece = this.active;
+    const fallSpeed = piece.isHardDropping
+      ? CONTROL.hardDropSpeed
+      : this.softDropHeld
+        ? CONTROL.softDropSpeed
+        : CONTROL.normalFallSpeed;
+    const contact = piece.tuckContact;
+    if (contact && contact.timeLeft > 0) {
+      const supported = !this.depenetrateActivePiece() &&
+        this.wouldCollide(piece.kind, piece.x, piece.y + 1, piece.rotationSteps, false, piece.scale);
+      if (supported && !piece.isHardDropping) {
+        contact.timeLeft = Math.max(0, contact.timeLeft - dt);
+        if (contact.timeLeft === 0) this.releaseActivePiece(false, fallSpeed);
+        return;
+      }
+      contact.timeLeft = 0;
+    }
+
     if (piece.nudgeCooldown > 0) {
       piece.nudgeCooldown = Math.max(0, piece.nudgeCooldown - dt);
     }
 
     // 黑魔法「隨機亂轉」：在空中未接觸時定期自動旋轉 90°
-    if (piece.dizzy && !piece.isHardDropping && piece.lockTimer === 0) {
+    if (piece.dizzy && !piece.isHardDropping) {
       piece.dizzyTimer -= dt;
       if (piece.dizzyTimer <= 0) {
         piece.dizzyTimer = MAGIC.dizzyIntervalSec;
@@ -751,15 +766,9 @@ export class TowerEngine {
     }
 
     // 2.5 防穿模推出：僅在實質嵌入（depth > 2.5px）時向上推出，避免 0.1px 側面擦邊把方塊頂飛或卡在空中
-    const wasDepenetrated = this.depenetrateActivePiece();
+    this.depenetrateActivePiece();
 
-    // 3. 垂直下落（子步進避免穿透；接觸時進入短暫滑步緩衝期，方便塞進凹槽）
-    const fallSpeed = piece.isHardDropping
-      ? CONTROL.hardDropSpeed
-      : this.softDropHeld
-        ? CONTROL.softDropSpeed
-        : CONTROL.normalFallSpeed;
-
+    // 3. 垂直下落（子步進避免穿透；有窄縫才保留一次塞入時機）
     let remainingY = fallSpeed * dt;
     while (remainingY > 0) {
       const stepY = Math.min(remainingY, CONTROL.maxCollisionStep);
@@ -779,29 +788,18 @@ export class TowerEngine {
         }
         piece.y = low;
 
-        // 急墜立刻放手；一般／緩降給予短暫滑步緩衝期（Tuck Window）
-        if (piece.isHardDropping) {
-          this.releaseActivePiece(false, fallSpeed);
-          return;
-        }
-
-        piece.lockTimer += dt;
-        if (piece.lockTimer >= this.getLockDelay()) {
+        if (!piece.isHardDropping && !piece.tuckContact && this.hasNearbyTuckEntrance(piece)) {
+          piece.targetX = piece.x;
+          piece.tuckContact = { y: piece.y, timeLeft: this.getTuckInputWindow() };
+        } else {
           this.releaseActivePiece(false, fallSpeed);
         }
         return;
       }
 
       piece.y = nextY;
-      // 若本幀剛被推出，不重置 lockTimer，避免「下落 1.8px ↔ 推出 2px」無限懸空
-      if (!wasDepenetrated) {
-        piece.lockTimer = 0;
-      } else {
-        piece.lockTimer += dt;
-        if (piece.lockTimer >= this.getLockDelay()) {
-          this.releaseActivePiece(false, fallSpeed);
-          return;
-        }
+      if (piece.tuckContact && piece.y >= piece.tuckContact.y + CONTROL.tuckEntryDepthPx) {
+        piece.tuckContact = null;
       }
       remainingY -= stepY;
 
@@ -850,7 +848,6 @@ export class TowerEngine {
     const piece = this.active;
     if (pushed) {
       // 重新從安全位置下探，避免在推出後的空中位置鎖定或把重疊交給剛體求解器。
-      piece.lockTimer = 0;
       return;
     }
     const exactAngle = piece.rotationSteps * HALF_PI;
@@ -1239,14 +1236,6 @@ export class TowerEngine {
     ) !== null;
   }
 
-  private tryRefreshLockDelay(): void {
-    if (!this.active) return;
-    if (this.active.lockTimer > 0 && this.active.lockResets < CONTROL.maxLockResets) {
-      this.active.lockTimer = Number.EPSILON;
-      this.active.lockResets += 1;
-    }
-  }
-
   private applyGentleNudge(body: Matter.Body, dir: -1 | 1): void {
     const root = body.parent || body;
     if (root.isStatic) return;
@@ -1256,11 +1245,17 @@ export class TowerEngine {
     Matter.Body.setVelocity(root, { x: nextVx, y: root.velocity.y });
   }
 
-  private tryInsertIntoGap(piece: ActivePieceState, dir: -1 | 1, limit: number): boolean {
+  private hasNearbyTuckEntrance(piece: ActivePieceState): boolean {
+    const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
+    return this.findTuckEntrance(piece, -1, -PLAYFIELD_HALF_WIDTH - bounds.minX) !== null ||
+      this.findTuckEntrance(piece, 1, PLAYFIELD_HALF_WIDTH - bounds.maxX) !== null;
+  }
+
+  private findTuckEntrance(piece: ActivePieceState, dir: -1 | 1, limit: number): number | null {
     const { kind, y, rotationSteps, scale } = piece;
     // 在目前位置能繼續落下時，方向鍵照常做半格移動。
     const depth = CONTROL.tuckEntryDepthPx;
-    if (piece.lockTimer === 0 && !this.wouldCollide(kind, piece.x, y + depth, rotationSteps, false, scale)) return false;
+    if (!this.wouldCollide(kind, piece.x, y + depth, rotationSteps, false, scale)) return null;
 
     const obstacles = this.getObstacles();
     const probes = scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
@@ -1283,7 +1278,7 @@ export class TowerEngine {
     };
 
     let previousSide: number | null = blockedSideAt(piece.x);
-    if (previousSide === null) return false;
+    if (previousSide === null) return null;
     let previousX = piece.x;
     const distance = Math.min(HALF_BLOCK, (limit - piece.x) * dir);
     const steps = Math.ceil(distance * 2);
@@ -1316,19 +1311,15 @@ export class TowerEngine {
           const sweepSteps = Math.ceil(Math.abs(move));
           for (let j = 1; j <= sweepSteps; j++) {
             const sweepX = piece.x + move * j / sweepSteps;
-            if (this.wouldCollide(kind, sweepX, y, rotationSteps, true, scale)) return false;
+            if (this.wouldCollide(kind, sweepX, y, rotationSteps, true, scale)) return null;
           }
-          piece.x = piece.prevX = piece.targetX = center;
-          piece.y = piece.prevY = y + depth;
-          piece.angle = piece.prevAngle = angle;
-          piece.lockTimer = 0;
-          return true;
+          return center;
         }
       }
       previousX = x;
       previousSide = side;
     }
-    return false;
+    return null;
   }
 
   private centerTuckEntrance(x: number, blockedSideAt: (x: number) => number | null): number | null {
@@ -1894,7 +1885,7 @@ export class TowerEngine {
         const safeY = topY - bounds.maxY - BLOCK_SIZE * 1.1;
         this.active.y = Math.min(this.active.y, safeY);
         this.active.prevY = this.active.y;
-        this.active.lockTimer = 0;
+        this.active.tuckContact = null;
       }
     }
 

@@ -1651,10 +1651,10 @@ function showTuckPracticeOverlay(timing: TuckPracticeTiming, won?: boolean): voi
   overlayBadge.className = won ? 'badge badge-win' : 'badge';
   overlayTitle.textContent = finished ? (won ? '成功塞進去了！' : '再試一次') : '練習暫停';
   overlaySubtitle.textContent = relaxed
-    ? `慢速練習 · 滑步 ${TUCK_PRACTICE.relaxedLockDelay} 秒`
-    : `實戰節奏 · 滑步 ${CONTROL.lockDelay} 秒`;
+    ? `慢速練習 · 塞入時機 ${TUCK_PRACTICE.relaxedInputWindow} 秒`
+    : `實戰節奏 · 塞入時機 ${CONTROL.tuckInputWindow} 秒`;
   overlayDesc.textContent = won
-    ? '直條已落到槽底。你可以原地重練，或切換滑步時間。'
+    ? '直條已落到槽底。你可以原地重練，或切換練習節奏。'
     : '直條靠近台面時，朝缺口輕點右鍵一次，再讓它落到槽底。';
   btnStart.textContent = finished ? '再試一次' : '繼續練習';
   btnStart.classList.remove('hidden');

@@ -164,10 +164,8 @@ export interface ActivePieceSnapshot {
   angle: number;
   rotationSteps: number;
   isHardDropping: boolean;
-  /** 是否正處於接觸下方後的短暫滑步緩衝期（Tuck Window） */
-  isGrounded: boolean;
-  /** 本機接觸滑步緩衝剩餘比例，供落點輔助顯示。 */
-  tuckRemainingRatio?: number;
+  /** 接觸台面後，旁邊有可用方向鍵塞入的缺口。 */
+  canTuck?: boolean;
   /** 預計最先碰到的下方 Y 座標（用於繪製落點輔助線，null 表示下方無阻擋） */
   projectedLandingY: number | null;
   /** 魔法詞綴（藤蔓／岩石／寒冰／彈力） */

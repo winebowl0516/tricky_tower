@@ -241,7 +241,6 @@ export function decodeCompactSnapshot(
             angle: compact.a[3] / 100,
             rotationSteps: Math.round((compact.a[3] / 100) / (Math.PI / 2)) & 3,
             isHardDropping: false,
-            isGrounded: false,
             projectedLandingY: null,
             modifier,
             scale,

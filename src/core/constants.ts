@@ -324,10 +324,8 @@ export const CONTROL = {
   rotationLerpRate: 30,
   /** 碰撞掃描最大子步進，避免高速穿透 */
   maxCollisionStep: 4,
-  /** 接觸下方後的短暫滑步緩衝時間（秒），讓玩家來得及橫向塞進凹槽（Tuck）或微調旋轉 */
-  lockDelay: 0.7,
-  /** 單一塊方塊最多可因移動／旋轉重置緩衝的次數，避免無限卡在塔上 */
-  maxLockResets: 3,
+  /** 只有確認旁邊有窄縫時，才等待方向鍵的時間（秒） */
+  tuckInputWindow: 0.7,
   /** 以方塊兩側的碰撞確認是窄口，避免一般移出台面也觸發塞塊 */
   tuckWallProbePx: 8,
   /** 找到缺口時，沿著已驗證的路徑送入入口的距離 */
@@ -351,7 +349,7 @@ export const CONTROL = {
 
 /** 固定的直條塞塊練習關卡，沿用一般模式的碰撞與鎖定流程。 */
 export const TUCK_PRACTICE = {
-  relaxedLockDelay: 2.5,
+  relaxedInputWindow: 2.5,
   shelfTopY: -3 * BLOCK_SIZE,
   floorTopY: BLOCK_SIZE / 3,
   startX: -10,
