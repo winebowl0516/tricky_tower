@@ -1,5 +1,6 @@
 import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
+import { challengeParams, getDailyChallenge, normalizeSeed, parseChallenge, type ChallengeConfig } from './core/challenge';
 import {
   DARK_SPELL_META,
   FIXED_DT,
@@ -46,6 +47,9 @@ import { TowerRenderer } from './render/TowerRenderer';
 const STORAGE_RECORDS_KEY = 'tricky_tower_records_v2';
 const STORAGE_LOWFX_KEY = 'tricky_tower_low_fx_v1';
 const STORAGE_NICK_KEY = 'tricky_tower_nickname_v1';
+const STORAGE_SOUND_KEY = 'tricky_tower_sound_v1';
+const STORAGE_GUIDES_KEY = 'tricky_tower_guides_v1';
+const STORAGE_DAILY_KEY = 'tricky_tower_daily_v1';
 
 type ScreenState =
   | 'menu'
@@ -137,6 +141,17 @@ const modeSelector = getRequiredEl<HTMLElement>('mode-selector');
 const raceTargetRow = getRequiredEl<HTMLElement>('race-target-row');
 const hazardRow = getRequiredEl<HTMLElement>('hazard-row');
 const modeRecord = getRequiredEl<HTMLElement>('mode-record');
+const dailyPanel = getRequiredEl<HTMLElement>('daily-panel');
+const dailyDescription = getRequiredEl<HTMLElement>('daily-description');
+const dailyResult = getRequiredEl<HTMLElement>('daily-result');
+const btnDaily = getRequiredEl<HTMLButtonElement>('btn-daily');
+const btnRollSeed = getRequiredEl<HTMLButtonElement>('btn-roll-seed');
+const btnShare = getRequiredEl<HTMLButtonElement>('btn-share');
+const btnFinishPractice = getRequiredEl<HTMLButtonElement>('btn-finish-practice');
+const sharePanel = getRequiredEl<HTMLElement>('share-panel');
+const shareLink = getRequiredEl<HTMLInputElement>('share-link');
+const shareStatus = getRequiredEl<HTMLElement>('share-status');
+const playGuide = getRequiredEl<HTMLDetailsElement>('play-guide');
 
 // 聯機面板元素
 const mpLobbyPanel = getRequiredEl<HTMLElement>('mp-lobby-panel');
@@ -220,8 +235,9 @@ const mpMagicPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.m
 /** 開發測試開關：網址帶 ?debugMagic=1 可於單人練習試玩魔法（按 B 立刻充能，黑魔打自己） */
 const DEBUG_MAGIC = new URLSearchParams(window.location.search).get('debugMagic') === '1';
 let magicBannerTimer: number | null = null;
+let puzzleDropNoticeUntil = 0;
 
-const sound = new SoundEngine();
+const sound = new SoundEngine(loadPreference(STORAGE_SOUND_KEY, true));
 const renderer = new TowerRenderer(canvas);
 const opponentViews = new Map<string, OpponentView>();
 
@@ -230,12 +246,13 @@ let selectedRaceTarget: number = RULES.raceTargets[0];
 let selectedHazard: HazardLevel = 'normal';
 let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
-let showGuides = true;
-let lowFx = loadLowFx();
+let showGuides = loadPreference(STORAGE_GUIDES_KEY, true);
+let lowFx = loadPreference(STORAGE_LOWFX_KEY, matchMedia('(prefers-reduced-motion: reduce)').matches);
 let lastNextKind: PieceKind | null = null;
 let needsIdleRedraw = true;
 let brokeRecordThisRound = false;
 let records = loadRecords();
+let activeDailyDate: string | null = null;
 
 // 聯機與排行榜狀態追蹤
 let activeRoundId = -1;
@@ -271,6 +288,9 @@ const engine = new TowerEngine(
     onDrop: ({ x }) => {
       sound.playDrop();
       renderer.emitDropSplash(x);
+      if (engine.getConfig().mode === 'puzzle') {
+        puzzleDropNoticeUntil = performance.now() + 1500;
+      }
     },
     onNewBest: (heightMeters) => {
       if (!mp.isInRoom()) {
@@ -338,10 +358,12 @@ const input = new InputManager({
   onCastLight: () => handleCastLight(),
   onCastDark: () => handleCastDark(),
   onPause: () => handlePauseKey(),
+  onConfirm: () => {
+    if (!overlay.classList.contains('hidden') && !btnStart.classList.contains('hidden')) btnStart.click();
+  },
   onRestart: () => {
-    if (mp.isInRoom()) return; // 聯機中禁止單獨重開
-    if (screenState === 'menu') return;
-    startSoloRound(shouldAutoRollRandomSeed());
+    if (mp.isInRoom() || !['playing', 'paused', 'result'].includes(screenState)) return;
+    startSoloRound(!activeDailyDate && shouldAutoRollRandomSeed());
   },
   isPlaying: () => screenState === 'playing' && !mpMenuOpenDuringMatch,
 });
@@ -388,11 +410,20 @@ function saveRecords(next: SavedRecords): void {
   }
 }
 
-function loadLowFx(): boolean {
+function loadPreference(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(STORAGE_LOWFX_KEY) === '1';
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value === '1';
   } catch {
-    return false;
+    return fallback;
+  }
+}
+
+function savePreference(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // 儲存空間無法使用時仍可在本次遊玩調整設定。
   }
 }
 
@@ -400,13 +431,16 @@ function applyLowFx(enabled: boolean): void {
   lowFx = enabled;
   appEl.classList.toggle('low-fx', enabled);
   btnLowFx.classList.toggle('active', enabled);
+  btnLowFx.setAttribute('aria-pressed', String(enabled));
   renderer.setLowFx(enabled);
   needsIdleRedraw = true;
-  try {
-    localStorage.setItem(STORAGE_LOWFX_KEY, enabled ? '1' : '0');
-  } catch {
-    // 忽略儲存錯誤
-  }
+}
+
+function syncPreferenceButtons(): void {
+  btnSound.textContent = sound.isEnabled() ? '🔊' : '🔇';
+  btnSound.setAttribute('aria-pressed', String(sound.isEnabled()));
+  btnGuides.classList.toggle('active', showGuides);
+  btnGuides.setAttribute('aria-pressed', String(showGuides));
 }
 
 function loadNickname(): string {
@@ -464,6 +498,58 @@ function getModeBadgeText(mode: GameMode, target: number): string {
   return '♾️ 無盡';
 }
 
+function applyChallengeConfig(config: ChallengeConfig): void {
+  selectedMode = config.mode;
+  selectedRaceTarget = config.raceTargetMeters;
+  selectedHazard = config.hazardLevel;
+  selectedPlatform = config.platformType;
+  inputSeed.value = config.seed;
+}
+
+function getDailyBest(date: string): number | null {
+  try {
+    const raw = localStorage.getItem(`${STORAGE_DAILY_KEY}_${date}`);
+    const value = Number(raw);
+    return raw !== null && Number.isFinite(value) && value >= 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatDailyScore(mode: GameMode, score: number): string {
+  if (mode === 'race') return formatTime(score);
+  if (mode === 'puzzle') return `${score} 塊`;
+  return `${score.toFixed(1)}m`;
+}
+
+function updateDailyPanel(): void {
+  const { date, config } = getDailyChallenge();
+  const best = getDailyBest(date);
+  const target = getModeBadgeText(config.mode, config.raceTargetMeters);
+  const hazard = config.mode === 'puzzle' ? '' : ` · ${getHazardLabel(config.hazardLevel)}`;
+  const record = best === null ? '' : ` · 最佳 ${formatDailyScore(config.mode, best)}`;
+  dailyDescription.textContent = `${date.slice(4, 6)}/${date.slice(6)} · ${target} · ${getPlatformLabel(config.platformType)}${hazard}${record}`;
+}
+
+function updateDailyResult(snap: TowerSnapshot): void {
+  if (!activeDailyDate) return;
+  const score = snap.mode === 'race' ? snap.elapsedSeconds
+    : snap.mode === 'puzzle' ? snap.puzzleScore : snap.bestHeightMeters;
+  const previous = getDailyBest(activeDailyDate);
+  const improved = previous === null || (snap.mode === 'race' ? score < previous : score > previous);
+  if (improved) {
+    try {
+      localStorage.setItem(`${STORAGE_DAILY_KEY}_${activeDailyDate}`, String(score));
+    } catch {
+      dailyResult.textContent = `每日挑戰成績 ${formatDailyScore(snap.mode, score)}`;
+      dailyResult.classList.remove('hidden');
+      return;
+    }
+  }
+  dailyResult.textContent = `${improved ? '每日挑戰新紀錄' : '每日挑戰最佳'} ${formatDailyScore(snap.mode, improved ? score : previous)}`;
+  dailyResult.classList.remove('hidden');
+}
+
 function clearMpError(): void {
   mpError.textContent = '';
   mpError.classList.add('hidden');
@@ -482,6 +568,11 @@ function hideAllOverlaySections(): void {
   resultPanel.classList.add('hidden');
   resultLbNote.classList.add('hidden');
   overlaySeedRow.classList.add('hidden');
+  dailyPanel.classList.add('hidden');
+  dailyResult.classList.add('hidden');
+  playGuide.classList.add('hidden');
+  sharePanel.classList.add('hidden');
+  shareLink.value = '';
   overlayDesc.classList.remove('hidden');
 
   btnStart.classList.add('hidden');
@@ -489,6 +580,8 @@ function hideAllOverlaySections(): void {
   btnMpNextRound.classList.add('hidden');
   btnMpBackRoom.classList.add('hidden');
   btnNewSeed.classList.add('hidden');
+  btnFinishPractice.classList.add('hidden');
+  btnShare.classList.add('hidden');
   btnMenu.classList.add('hidden');
   btnMultiplayer.classList.add('hidden');
   btnLeaderboard.classList.add('hidden');
@@ -529,7 +622,7 @@ function updateModeSelectorUi(): void {
       records.puzzleBestBlocks > 0
         ? `🏆 最多放置：${records.puzzleBestBlocks} 塊`
         : '最多放置：尚無紀錄';
-    overlayDesc.textContent = `紅色雷射死亡線會從 ${RULES.puzzleStartMeters}m 持續下降！在觸碰雷射線前塞進越多方塊越好；只要有任一方塊掉落就立刻鎖定不能再放！`;
+    overlayDesc.textContent = `雷射線從 ${RULES.puzzleStartMeters}m 緩降，靠近塔頂時會停。每掉一塊，線立刻下降 ${RULES.puzzleDropPenaltyMeters}m。放好的新方塊超線就結算，比比誰在線下塞得更多。`;
   } else {
     modeRecord.textContent =
       records.endlessBestMeters > 0
@@ -645,6 +738,7 @@ function handleIncomingSpell(event: SpellEvent): void {
 
 function showMenu(): void {
   screenState = 'menu';
+  activeDailyDate = null;
   mpMenuOpenDuringMatch = false;
   activeRoundId = -1;
   countdownOverlay.classList.add('hidden');
@@ -652,17 +746,7 @@ function showMenu(): void {
   clearOpponents();
   clearMpError();
 
-  const previewSeed = shouldAutoRollRandomSeed() ? createRandomSeed() : engine.getSeed();
-  engine.setSoftDrop(false);
-  engine.reset(previewSeed, {
-    mode: selectedMode,
-    raceTargetMeters: selectedRaceTarget,
-    maxLives: RULES.survivalLives,
-    hazardLevel: selectedHazard,
-    platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
-    magicEnabled: DEBUG_MAGIC,
-  });
-  lastNextKind = null;
+  input.clearHeld();
 
   hideAllOverlaySections();
   overlay.classList.remove('hidden');
@@ -678,11 +762,12 @@ function showMenu(): void {
   btnMultiplayer.classList.remove('hidden');
   btnLeaderboard.classList.remove('hidden');
   btnRestart.classList.remove('hidden');
-  inputSeed.value = engine.getSeed();
-
-  updateModeSelectorUi();
-  syncHud();
-  needsIdleRedraw = true;
+  playGuide.classList.remove('hidden');
+  if (!DEBUG_MAGIC) {
+    updateDailyPanel();
+    dailyPanel.classList.remove('hidden');
+  }
+  previewSelectedMode(shouldAutoRollRandomSeed());
 }
 
 function showLeaderboard(
@@ -825,16 +910,7 @@ function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoar
           selectedHazard = currentBoardHazard;
         }
         selectedPlatform = currentBoardPlatform;
-        inputSeed.value = targetSeed;
-        void navigator.clipboard?.writeText(targetSeed).catch(() => {});
-        engine.reset(targetSeed, {
-          mode: selectedMode,
-          raceTargetMeters: selectedRaceTarget,
-          maxLives: RULES.survivalLives,
-          hazardLevel: selectedHazard,
-          platformType: resolvePlatformChoice(selectedPlatform, targetSeed),
-          magicEnabled: DEBUG_MAGIC,
-        });
+        inputSeed.value = normalizeSeed(targetSeed);
         showMenu();
       });
     }
@@ -956,7 +1032,7 @@ function renderRoomPlayerList(room: RoomData): void {
 
 function showSoloPause(): void {
   screenState = 'paused';
-  engine.setSoftDrop(false);
+  input.clearHeld();
   btnPause.textContent = '▶️';
 
   const snap = engine.getSnapshot(1);
@@ -965,15 +1041,18 @@ function showSoloPause(): void {
   overlayBadge.textContent = getModeBadgeText(snap.mode, snap.raceTargetMeters);
   overlayBadge.className = 'badge';
   overlayTitle.textContent = '遊戲暫停';
-  overlaySubtitle.textContent = '先喘口氣，高塔幫你扶著';
-  overlayDesc.textContent = `目前高度 ${snap.heightMeters.toFixed(1)}m · 經過時間 ${formatTime(snap.elapsedSeconds)} · 已放 ${snap.placedCount} 塊。`;
+  overlaySubtitle.textContent = `種子 ${snap.seed}`;
+  overlayDesc.textContent = `目前高度 ${snap.heightMeters.toFixed(1)}m · 經過時間 ${formatTime(snap.elapsedSeconds)} · 已放 ${snap.placedCount} 塊 · 掉落 ${snap.droppedCount} 塊`;
 
-  overlaySeedRow.classList.remove('hidden');
   btnStart.classList.remove('hidden');
   btnStart.textContent = '繼續練習';
   btnNewSeed.classList.remove('hidden');
+  btnFinishPractice.classList.toggle('hidden', snap.mode !== 'endless');
   btnMenu.classList.remove('hidden');
-  inputSeed.value = engine.getSeed();
+  btnShare.classList.toggle('hidden', snap.magic.enabled);
+  playGuide.classList.remove('hidden');
+  if (!document.hidden) btnStart.focus({ preventScroll: true });
+  syncHud();
   needsIdleRedraw = true;
 }
 
@@ -983,7 +1062,7 @@ function toggleMpMatchMenu(): void {
 
   mpMenuOpenDuringMatch = !mpMenuOpenDuringMatch;
   if (mpMenuOpenDuringMatch) {
-    engine.setSoftDrop(false);
+    input.clearHeld();
     hideAllOverlaySections();
     overlay.classList.remove('hidden');
     overlayBadge.textContent = `🌐 房號 ${mp.getCurrentRoom()?.code ?? '----'}`;
@@ -996,6 +1075,7 @@ function toggleMpMatchMenu(): void {
     btnMpLeave.classList.remove('hidden');
   } else {
     overlay.classList.add('hidden');
+    canvas.focus({ preventScroll: true });
   }
 }
 
@@ -1042,8 +1122,8 @@ function getSubmittableScore(
   return null;
 }
 
-function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void {
-  const scorePayload = getSubmittableScore(status, snap);
+function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSnapshot): void {
+  const scorePayload = status === 'finished' ? null : getSubmittableScore(status, snap);
 
   // 聯機模式
   if (mp.isInRoom()) {
@@ -1067,8 +1147,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
       if (room && !room.winnerId) {
         screenState = 'mp-spectating';
         if (snap.mode === 'puzzle') {
-          const reason = snap.endReason === 'puzzle_drop' ? '有方塊掉落' : '觸碰雷射線';
-          spectateBanner.textContent = `🔒 ${reason}，已鎖定成績（${snap.puzzleScore} 塊），等待其他玩家完成…`;
+          spectateBanner.textContent = `🔒 新放的方塊超線，已鎖定成績（${snap.puzzleScore} 塊），等待其他玩家完成…`;
         } else {
           spectateBanner.textContent = '💥 愛心歸零已淘汰，觀戰中…';
         }
@@ -1081,6 +1160,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
 
   // 單人模式結算
   screenState = 'result';
+  input.clearHeld();
   btnPause.textContent = '⏸️';
 
   let isNewRecord = false;
@@ -1108,6 +1188,8 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
       isNewRecord = true;
     }
     sound.playGameOver();
+  } else if (status === 'finished') {
+    isNewRecord = brokeRecordThisRound;
   }
 
   hideAllOverlaySections();
@@ -1119,7 +1201,9 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
   btnStart.textContent = '再練一次（同種子）';
   btnNewSeed.classList.remove('hidden');
   btnMenu.classList.remove('hidden');
+  btnShare.classList.toggle('hidden', snap.magic.enabled);
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
+  updateDailyResult(snap);
 
   if (scorePayload) {
     void submitScore(
@@ -1148,7 +1232,19 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
     resultLbNote.classList.remove('hidden');
   }
 
-  if (status === 'won') {
+  if (status === 'finished') {
+    overlayBadge.textContent = '♾️ 無盡模式 · 練習結算';
+    overlayBadge.className = 'badge';
+    overlayTitle.textContent = '練習結束';
+    overlaySubtitle.textContent = `練習時間 ${formatTime(snap.elapsedSeconds)}`;
+    overlayDesc.textContent = `無盡模式最佳高度 ${records.endlessBestMeters.toFixed(1)}m`;
+    res1Label.textContent = '最高高度';
+    res1Val.textContent = `${snap.bestHeightMeters.toFixed(1)}m`;
+    res2Label.textContent = '已放方塊';
+    res2Val.textContent = String(snap.placedCount);
+    res3Label.textContent = '掉落失誤';
+    res3Val.textContent = String(snap.droppedCount);
+  } else if (status === 'won') {
     overlayBadge.textContent = `🏁 競速 ${snap.raceTargetMeters}m · 勝利`;
     overlayBadge.className = 'badge badge-win';
     overlayTitle.textContent = '挑戰成功！';
@@ -1164,16 +1260,13 @@ function handleLocalRoundEnd(status: 'won' | 'lost', snap: TowerSnapshot): void 
     res3Label.textContent = '掉落失誤';
     res3Val.textContent = `${snap.droppedCount}`;
   } else if (snap.mode === 'puzzle') {
-    const byDrop = snap.endReason === 'puzzle_drop';
     overlayBadge.textContent = '🧩 益智模式 · 鎖定結算';
     overlayBadge.className = 'badge badge-lose';
     overlayTitle.textContent = '挑戰結束！';
-    overlaySubtitle.textContent = byDrop ? '方塊掉落，無法繼續放置' : '觸碰下降雷射線，封頂結算';
+    overlaySubtitle.textContent = '新放的方塊超過雷射線';
     overlayDesc.textContent = isNewRecord
       ? `太神啦！你成功塞進 ${snap.puzzleScore} 塊，創下益智模式新紀錄！`
-      : byDrop
-        ? '益智模式只要掉 1 塊就會立刻鎖定喔！下次放得更緊密穩固吧。'
-        : '雷射線壓下來前盡量往低處橫向塞滿，就能塞進更多方塊！';
+      : '往低處橫向填滿，能在線下放進更多方塊。';
 
     res1Label.textContent = '有效方塊';
     res1Val.textContent = `${snap.puzzleScore} 塊`;
@@ -1471,30 +1564,53 @@ function syncOpponents(room: RoomData): void {
 }
 
 function startSoloRound(useNewRandomSeed: boolean): void {
+  if (mp.isInRoom()) return;
+  input.clearHeld();
+  if (useNewRandomSeed) inputSeed.value = '';
   const nextSeed = useNewRandomSeed
     ? createRandomSeed()
-    : inputSeed.value.trim().toUpperCase() || engine.getSeed();
-
-  engine.reset(nextSeed, {
+    : (screenState === 'menu' ? normalizeSeed(inputSeed.value) : '') || engine.getSeed();
+  const config: ChallengeConfig = {
+    seed: nextSeed,
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
-    maxLives: RULES.survivalLives,
-    hazardLevel: selectedHazard,
+    hazardLevel: selectedMode === 'puzzle' ? 'off' : selectedHazard,
     platformType: resolvePlatformChoice(selectedPlatform, nextSeed),
+  };
+  const daily = getDailyChallenge();
+  const matchesDaily = nextSeed === daily.config.seed
+    && config.mode === daily.config.mode
+    && config.platformType === daily.config.platformType
+    && config.hazardLevel === daily.config.hazardLevel
+    && (config.mode !== 'race' || config.raceTargetMeters === daily.config.raceTargetMeters);
+  if (useNewRandomSeed || screenState === 'menu' || !activeDailyDate) {
+    activeDailyDate = !DEBUG_MAGIC && matchesDaily ? daily.date : null;
+  }
+  engine.reset(nextSeed, {
+    mode: config.mode,
+    raceTargetMeters: config.raceTargetMeters,
+    maxLives: RULES.survivalLives,
+    hazardLevel: config.hazardLevel,
+    platformType: config.platformType,
     magicEnabled: DEBUG_MAGIC,
   });
   lastNextKind = null;
   brokeRecordThisRound = false;
+  accumulator = 0;
+  lastTime = performance.now();
   screenState = 'playing';
   overlay.classList.add('hidden');
+  canvas.focus({ preventScroll: true });
   btnPause.textContent = '⏸️';
   syncHud();
 }
 
 function resumeSoloRound(): void {
   if (screenState !== 'paused') return;
+  lastTime = performance.now();
   screenState = 'playing';
   overlay.classList.add('hidden');
+  canvas.focus({ preventScroll: true });
   btnPause.textContent = '⏸️';
 }
 
@@ -1505,8 +1621,6 @@ function handlePauseKey(): void {
   }
   if (screenState === 'playing') showSoloPause();
   else if (screenState === 'paused') resumeSoloRound();
-  else if (screenState === 'menu') startSoloRound(false);
-  else if (screenState === 'result') startSoloRound(false);
 }
 
 function syncHud(): void {
@@ -1518,11 +1632,11 @@ function syncHud(): void {
   hudModeBadge.textContent =
     inMp && room
       ? `R${room.roundId || 1} · ${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`
-      : `${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`;
+      : `${activeDailyDate ? '📅 每日 · ' : ''}${getModeBadgeText(snap.mode, snap.raceTargetMeters)}${platSuffix}`;
   hudSeedLabel.textContent = inMp ? '房號' : '種子';
   hudSeed.textContent = inMp && room ? room.code : snap.seed;
   if (!inMp) {
-    inputSeed.placeholder = `留空則隨機（目前：${snap.seed}）`;
+    inputSeed.placeholder = snap.seed;
   }
   hudPlaced.textContent = String(snap.placedCount);
   hudDropped.textContent = String(snap.droppedCount);
@@ -1584,11 +1698,17 @@ function syncHud(): void {
   if (snap.nextKind !== lastNextKind) {
     lastNextKind = snap.nextKind;
     TowerRenderer.renderNextPreview(nextCanvas, snap.nextKind);
+    nextCanvas.setAttribute('aria-label', `下一個方塊 ${snap.nextKind}`);
   }
 
-  // 更新地圖干擾（天氣事件）提示橫幅
+  // 益智模式用同一個提示位置顯示掉落懲罰。
   const h = snap.hazard;
-  if (screenState === 'playing' && h.kind && h.phase !== 'none') {
+  if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&
+      performance.now() < puzzleDropNoticeUntil) {
+    hazardBanner.classList.remove('hidden');
+    hazardBanner.classList.add('is-active');
+    hazardBanner.textContent = `⚠️ 方塊掉落 · 雷射線每塊下降 ${RULES.puzzleDropPenaltyMeters}m`;
+  } else if (screenState === 'playing' && h.kind && h.phase !== 'none') {
     const isActive = h.phase === 'active';
     hazardBanner.classList.toggle('is-active', isActive);
     if (h.kind === 'wind') {
@@ -1688,12 +1808,12 @@ function syncMagicHud(snap: TowerSnapshot): void {
 }
 
 function previewSelectedMode(rerollSeed = false): void {
-  const previewSeed = rerollSeed ? createRandomSeed() : engine.getSeed();
+  const previewSeed = rerollSeed ? createRandomSeed() : normalizeSeed(inputSeed.value) || engine.getSeed();
   engine.reset(previewSeed, {
     mode: selectedMode,
     raceTargetMeters: selectedRaceTarget,
     maxLives: RULES.survivalLives,
-    hazardLevel: selectedHazard,
+    hazardLevel: selectedMode === 'puzzle' ? 'off' : selectedHazard,
     platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
     magicEnabled: DEBUG_MAGIC,
   });
@@ -1885,6 +2005,57 @@ btnStart.addEventListener('click', () => {
   }
 });
 btnNewSeed.addEventListener('click', () => startSoloRound(true));
+btnFinishPractice.addEventListener('click', () => {
+  if (screenState === 'paused' && !mp.isInRoom() && engine.getConfig().mode === 'endless') {
+    handleLocalRoundEnd('finished', engine.getSnapshot(1));
+  }
+});
+btnDaily.addEventListener('click', () => {
+  if (screenState !== 'menu') return;
+  applyChallengeConfig(getDailyChallenge().config);
+  startSoloRound(false);
+});
+btnRollSeed.addEventListener('click', () => {
+  inputSeed.value = '';
+  previewSelectedMode(true);
+});
+inputSeed.addEventListener('change', () => {
+  if (screenState !== 'menu') return;
+  inputSeed.value = normalizeSeed(inputSeed.value);
+  previewSelectedMode();
+});
+inputSeed.addEventListener('keydown', (event) => {
+  if (event.code === 'Enter' && !event.isComposing && !event.repeat && screenState === 'menu') {
+    event.preventDefault();
+    btnStart.click();
+  }
+});
+btnShare.addEventListener('click', async () => {
+  if (screenState !== 'paused' && screenState !== 'result') return;
+  const config = engine.getConfig();
+  const url = new URL(window.location.href);
+  url.hash = '';
+  url.search = challengeParams({
+    seed: engine.getSeed(),
+    mode: config.mode,
+    raceTargetMeters: config.raceTargetMeters,
+    hazardLevel: config.hazardLevel,
+    platformType: config.platformType,
+  }).toString();
+  shareLink.value = url.href;
+  sharePanel.classList.remove('hidden');
+  shareStatus.textContent = '可手動複製連結';
+  sharePanel.scrollIntoView({ block: 'nearest' });
+  try {
+    await navigator.clipboard.writeText(url.href);
+    if (shareLink.value === url.href) shareStatus.textContent = '已複製挑戰連結';
+  } catch {
+    if (shareLink.value === url.href) {
+      shareLink.focus();
+      shareLink.select();
+    }
+  }
+});
 btnMenu.addEventListener('click', () => showMenu());
 btnMultiplayer.addEventListener('click', () => showMpLobby());
 btnLeaderboard.addEventListener('click', () => showLeaderboard());
@@ -2042,22 +2213,33 @@ btnPause.addEventListener('click', () => {
 
 btnRestart.addEventListener('click', () => {
   if (mp.isInRoom()) return;
-  startSoloRound(shouldAutoRollRandomSeed());
+  startSoloRound(!activeDailyDate && shouldAutoRollRandomSeed());
 });
 
 btnSound.addEventListener('click', () => {
-  const enabled = sound.toggle();
-  btnSound.textContent = enabled ? '🔊' : '🔇';
+  savePreference(STORAGE_SOUND_KEY, sound.toggle());
+  syncPreferenceButtons();
 });
 
 btnGuides.addEventListener('click', () => {
   showGuides = !showGuides;
-  btnGuides.classList.toggle('active', showGuides);
+  savePreference(STORAGE_GUIDES_KEY, showGuides);
+  syncPreferenceButtons();
   needsIdleRedraw = true;
 });
 
 btnLowFx.addEventListener('click', () => {
   applyLowFx(!lowFx);
+  savePreference(STORAGE_LOWFX_KEY, lowFx);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    input.clearHeld();
+    if (screenState === 'playing' && !mp.isInRoom()) showSoloPause();
+  } else if (screenState === 'menu' && !DEBUG_MAGIC) {
+    updateDailyPanel();
+  }
 });
 
 window.addEventListener('resize', () => {
@@ -2076,7 +2258,13 @@ window.addEventListener('beforeunload', () => {
 
 // 套用初始設定並顯示主選單
 applyLowFx(lowFx);
+syncPreferenceButtons();
+const linkedChallenge = parseChallenge(new URLSearchParams(window.location.search));
+if (linkedChallenge) applyChallengeConfig(linkedChallenge);
 showMenu();
+window.setInterval(() => {
+  if (screenState === 'menu' && !DEBUG_MAGIC && !document.hidden) updateDailyPanel();
+}, 30_000);
 
 // 固定時間步長主迴圈（待機／暫停時自動降頻渲染，大幅節省筆電 GPU）
 let lastTime = performance.now();

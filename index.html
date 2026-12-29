@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tricky Tower｜奇巧高塔</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,7 +14,7 @@
   <body>
     <div id="app">
       <!-- 遊戲主畫布 -->
-      <canvas id="game-canvas" aria-label="Tricky Tower 遊戲畫布"></canvas>
+      <canvas id="game-canvas" tabindex="-1" aria-label="奇巧高塔遊戲畫布"></canvas>
 
       <!-- 頂部狀態列 -->
       <header class="hud-top">
@@ -39,7 +39,7 @@
             <span id="hud-best-label" class="stat-label">最佳紀錄</span>
             <span class="stat-value stat-mono"><strong id="hud-best">--</strong><small id="hud-best-unit"></small></span>
           </div>
-          <div class="stat-card">
+          <div class="stat-card stat-placed">
             <span class="stat-label">已放方塊</span>
             <span class="stat-value"><strong id="hud-placed">0</strong></span>
           </div>
@@ -52,7 +52,7 @@
         <div class="toolbar">
           <div class="next-box" title="下一個方塊">
             <span class="next-label">下一個</span>
-            <canvas id="next-canvas" width="96" height="72"></canvas>
+            <canvas id="next-canvas" width="96" height="72" role="img" aria-label="下一個方塊"></canvas>
           </div>
 
           <div class="tool-buttons">
@@ -317,6 +317,7 @@
             </div>
             <ul id="result-ranking" class="player-list hidden"></ul>
             <div id="result-lb-note" class="lb-note hidden"></div>
+            <p id="daily-result" class="mode-record daily-result hidden"></p>
           </div>
 
           <!-- 聯機錯誤訊息 -->
@@ -328,10 +329,20 @@
 
           <div class="overlay-actions">
             <button id="btn-start" class="btn btn-primary" type="button">開始練習</button>
+            <div id="daily-panel" class="daily-panel hidden">
+              <button id="btn-daily" class="btn btn-daily" type="button" aria-describedby="daily-description">📅 每日挑戰</button>
+              <p id="daily-description"></p>
+            </div>
             <button id="btn-mp-start" class="btn btn-mp hidden" type="button">開始錦標賽</button>
             <button id="btn-mp-next-round" class="btn btn-mp hidden" type="button">進入下一回合</button>
             <button id="btn-mp-back-room" class="btn btn-secondary hidden" type="button">回到等待室</button>
-            <button id="btn-new-seed" class="btn btn-secondary" type="button">換一組隨機順序重來</button>
+            <button id="btn-new-seed" class="btn btn-secondary" type="button">換個種子重來</button>
+            <button id="btn-finish-practice" class="btn btn-secondary hidden" type="button">結束本局並看結算</button>
+            <button id="btn-share" class="btn btn-secondary hidden" type="button">分享這局挑戰</button>
+            <div id="share-panel" class="share-panel hidden">
+              <p id="share-status" role="status"></p>
+              <input id="share-link" type="text" readonly aria-label="挑戰連結" />
+            </div>
             <button id="btn-menu" class="btn btn-secondary hidden" type="button">切換練習模式</button>
             <button id="btn-multiplayer" class="btn btn-mp" type="button">🌐 多人聯機對戰</button>
             <button id="btn-leaderboard" class="btn btn-gold" type="button">🏆 全球排行榜</button>
@@ -341,8 +352,20 @@
 
           <div id="overlay-seed-row" class="overlay-seed-row">
             <label for="input-seed">方塊種子（選填）</label>
-            <input id="input-seed" type="text" maxlength="16" placeholder="留空則隨機產生" />
+            <input id="input-seed" type="text" maxlength="16" placeholder="使用預覽種子" autocomplete="off" spellcheck="false" />
+            <button id="btn-roll-seed" class="seed-roll" type="button" aria-label="重抽預覽種子" title="重抽預覽種子">🎲</button>
           </div>
+          <details id="play-guide" class="play-guide hidden">
+            <summary>操作與疊塔技巧</summary>
+            <dl>
+              <dt>移動與旋轉</dt>
+              <dd>← / → 或 A / D 移動半格，長按可連續移動。↑ / W / X 順時針轉，Z / Q 逆時針轉。</dd>
+              <dt>下落與暫停</dt>
+              <dd>↓ / S 加速下落，空白鍵急墜。P / Esc 暫停單人練習，R 重開。手機可使用畫面下方按鈕。</dd>
+              <dt>站穩再往上</dt>
+              <dd>善用落點光柱，先從寬底開始，把方塊的重量分散到塔的兩側。</dd>
+            </dl>
+          </details>
         </div>
       </div>
 

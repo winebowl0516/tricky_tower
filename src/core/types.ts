@@ -109,7 +109,7 @@ export interface HazardSnapshot {
 export type RoundStatus = 'playing' | 'won' | 'lost';
 
 /** 結束原因（供結算畫面顯示具體說明） */
-export type RoundEndReason = 'race_win' | 'lives_out' | 'puzzle_drop' | 'puzzle_laser' | null;
+export type RoundEndReason = 'race_win' | 'lives_out' | 'puzzle_laser' | null;
 
 /** 單局規則設定 */
 export interface GameConfig {

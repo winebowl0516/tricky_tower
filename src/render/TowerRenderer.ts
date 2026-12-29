@@ -5,6 +5,7 @@ import {
   MODIFIER_PALETTES,
   PIECE_PALETTES,
   PIXELS_PER_METER,
+  PLAYFIELD_HALF_WIDTH,
   PLATFORM_HALF_WIDTH,
   PLATFORM_WIDTH,
 } from '../core/constants';
@@ -208,13 +209,12 @@ export class TowerRenderer {
     this.drawSky(ctx, this.visualHeightMeters, effectiveLowFx, isCompact);
 
     // 同時依據視窗寬度與高度計算縮放，確保無論寬窄或迷你畫布都有舒適的垂直視野
-    const desiredWorldWidth = BLOCK_SIZE * (isCompact ? 11.5 : 14.0);
+    const desiredWorldWidth = isCompact ? BLOCK_SIZE * 11.5 : 2 * PLAYFIELD_HALF_WIDTH + BLOCK_SIZE;
     const desiredWorldHeight = BLOCK_SIZE * (isCompact ? 15.5 : 16.0);
     const minScale = isCompact ? 0.16 : 0.56;
-    const scale = Math.min(
-      1.18,
-      Math.max(minScale, Math.min(this.width / desiredWorldWidth, this.height / desiredWorldHeight))
-    );
+    const widthScale = this.width / desiredWorldWidth;
+    const fittedScale = Math.min(1.18, Math.max(minScale, Math.min(widthScale, this.height / desiredWorldHeight)));
+    const scale = isCompact ? fittedScale : Math.min(fittedScale, widthScale);
 
     // 鏡頭震動
     const shakeX = !isCompact && this.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;

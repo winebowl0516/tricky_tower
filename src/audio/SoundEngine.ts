@@ -5,8 +5,9 @@
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private enabled = true;
   private lastVoiceIndex = -1;
+
+  constructor(private enabled = true) {}
 
   isEnabled(): boolean {
     return this.enabled;
@@ -14,6 +15,7 @@ export class SoundEngine {
 
   toggle(): boolean {
     this.enabled = !this.enabled;
+    if (this.masterGain) this.masterGain.gain.value = this.enabled ? 1.65 : 0;
     return this.enabled;
   }
 

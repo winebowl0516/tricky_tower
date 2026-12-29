@@ -13,7 +13,7 @@ import {
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
-import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_COLLIDERS } from './pieces';
+import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_CELLS, PIECE_COLLIDERS } from './pieces';
 import { createRandomSeed, PieceBag, SeededRng } from './rng';
 import type {
   ActivePieceSnapshot,
@@ -137,6 +137,7 @@ export class TowerEngine {
   private lives: number;
   private puzzleLaserMeters: number = RULES.puzzleStartMeters;
   private puzzleScore = 0;
+  private puzzlePlacementId: number | null = null;
   private endReason: RoundEndReason = null;
   private bag: PieceBag;
   private hazardRng: SeededRng;
@@ -276,6 +277,7 @@ export class TowerEngine {
     this.lastHoldTickSec = -1;
     this.puzzleLaserMeters = RULES.puzzleStartMeters;
     this.puzzleScore = 0;
+    this.puzzlePlacementId = null;
     this.endReason = null;
     this.heightMeters = 0;
     this.bestHeightMeters = 0;
@@ -904,6 +906,9 @@ export class TowerEngine {
       prevAngle: body.angle,
     };
     this.stacked.push(stackedItem);
+    if (this.config.mode === 'puzzle' && !isFreeFall) {
+      this.puzzlePlacementId = stackedItem.id;
+    }
 
     // 白魔法「藤蔓」：落地後將周圍最近的 3～4 個方塊直接融合成單一剛體（連到底座／浮島則整團固定）
     if (piece.modifier === 'vine' && !isFreeFall) {
@@ -1235,6 +1240,7 @@ export class TowerEngine {
   private evaluateTower(dt: number): void {
     let minStableY = 0;
     let minCameraRefY = 0;
+    const droppedBefore = this.droppedCount;
 
     const removedBodies = new Set<number>();
     for (let i = this.stacked.length - 1; i >= 0; i--) {
@@ -1258,10 +1264,6 @@ export class TowerEngine {
           if (this.lives === 0) {
             this.finishRound('lost', 'lives_out');
           }
-        } else if (this.status === 'playing' && this.config.mode === 'puzzle') {
-          // 益智模式：只要有方塊掉落，立刻鎖定不能再放！
-          this.puzzleScore = this.countSafePuzzleBlocks();
-          this.finishRound('lost', 'puzzle_drop');
         }
         continue;
       }
@@ -1321,19 +1323,8 @@ export class TowerEngine {
       }
     }
 
-    // 益智模式：雷射死亡線持續下降；一旦碰到已穩定方塊或降到底座即鎖定結算
     if (this.status === 'playing' && this.config.mode === 'puzzle') {
-      this.puzzleLaserMeters = Math.max(0, this.puzzleLaserMeters - RULES.puzzleDropRate * dt);
-      const laserY = -this.puzzleLaserMeters * PIXELS_PER_METER;
-      this.puzzleScore = this.countSafePuzzleBlocks();
-
-      const hitLaser = this.stacked.some(
-        (item) => item.stable && item.body.bounds.min.y < laserY - 1
-      );
-      if (hitLaser || this.puzzleLaserMeters <= 0.05) {
-        this.puzzleScore = this.countSafePuzzleBlocks();
-        this.finishRound('lost', 'puzzle_laser');
-      }
+      this.updatePuzzleLaser(dt, this.droppedCount - droppedBefore);
     }
 
     // 鏡頭焦點跟隨：往上跟得順暢、往下有 0.65 秒延遲與死區（防抖動）
@@ -1359,15 +1350,47 @@ export class TowerEngine {
     this.cameraFocusY += (this.cameraDesiredY - this.cameraFocusY) * camAlpha;
   }
 
-  private countSafePuzzleBlocks(): number {
+  private updatePuzzleLaser(dt: number, dropped: number): void {
+    this.puzzleLaserMeters = Math.max(0, this.puzzleLaserMeters - dropped * RULES.puzzleDropPenaltyMeters);
     const laserY = -this.puzzleLaserMeters * PIXELS_PER_METER;
-    let count = 0;
+    let highestTopY = 0;
+    let placementCrossed = false;
+    this.puzzleScore = 0;
+
     for (const item of this.stacked) {
-      if (item.body.bounds.min.y >= laserY - 2 && item.body.position.y < DROP_FAIL_Y) {
-        count += 1;
+      const topY = this.getPuzzlePieceTopY(item);
+      highestTopY = Math.min(highestTopY, topY);
+      // 藤蔓融合後仍按個別方塊的外緣計分與判定，避免整團一起被判出界。
+      if (topY >= laserY - 1e-6) {
+        this.puzzleScore += 1;
+      } else if (item.id === this.puzzlePlacementId) {
+        placementCrossed = true;
       }
     }
-    return count;
+    this.puzzlePlacementId = null;
+
+    if (placementCrossed) {
+      this.finishRound('lost', 'puzzle_laser');
+    } else if (dropped === 0) {
+      // 自然下降只填補仍有餘裕的空間。掉落懲罰降下去的線不會回升。
+      const clearanceHeight = -highestTopY / PIXELS_PER_METER + RULES.puzzleLaserClearanceMeters;
+      const descent = Math.min(RULES.puzzleDropRate * dt, Math.max(0, this.puzzleLaserMeters - clearanceHeight));
+      this.puzzleLaserMeters -= descent;
+    }
+  }
+
+  private getPuzzlePieceTopY(item: StackedPiece): number {
+    const { y, angle } = this.getPieceWorldTransform(item);
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const unit = BLOCK_SIZE * item.scale;
+    const halfHeight = unit * (Math.abs(sin) + Math.abs(cos)) / 2;
+    let topY = Infinity;
+    for (const cell of PIECE_CELLS[item.kind]) {
+      const cellY = y + unit * (cell.x * sin + cell.y * cos);
+      topY = Math.min(topY, cellY - halfHeight);
+    }
+    return topY;
   }
 
   private finishRound(result: 'won' | 'lost', reason: RoundEndReason): void {
