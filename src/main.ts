@@ -320,7 +320,7 @@ const engine = new TowerEngine(
         renderer.emitMagicBurst(x, y - 6, 'rgba(251, 191, 36, 0.9)', 24);
         renderer.triggerShake(7.5);
       } else {
-        sound.playLand(hard);
+        sound.playLand(hard, fallSpeed === CONTROL.softDropSpeed);
         renderer.emitLandingDust(x, y, fallSpeed);
       }
     },
