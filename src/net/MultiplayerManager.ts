@@ -41,6 +41,7 @@ const ROTATION_SCHEDULE: readonly { mode: MultiplayerMode; raceTargetMeters: num
 ];
 
 export interface MultiplayerCallbacks {
+  getSkin?: () => string;
   onConnection?: (online: boolean) => void;
   onRoomUpdate: (room: RoomData | null) => void;
   onSpellReceived?: (event: SpellEvent) => void;
@@ -389,7 +390,7 @@ export class MultiplayerManager {
     this.lastPublishedLives = snapshot.lives;
     this.lastPublishedRacePhase = racePhase;
 
-    const compact = { ...encodeCompactSnapshot(snapshot), r: room.roundId, t: this.getServerNow() };
+    const compact = { ...encodeCompactSnapshot(snapshot), skin: this.callbacks.getSkin?.() ?? 'classic', r: room.roundId, t: this.getServerNow() };
     void set(ref(db, `rooms/${this.currentCode}/snapshots/${this.uid}`), compact).catch(() => {
       // 忽略單次網路抖動錯誤
     });
@@ -449,7 +450,7 @@ export class MultiplayerManager {
       this.pendingFinish = snapshot;
       return;
     }
-    const compact = { ...encodeCompactSnapshot(snapshot), r: room.roundId, t: this.getServerNow() };
+    const compact = { ...encodeCompactSnapshot(snapshot), skin: this.callbacks.getSkin?.() ?? 'classic', r: room.roundId, t: this.getServerNow() };
     try {
       if (room.winnerId || (room.raceHostResolves && room.players?.[room.hostId])) {
         await set(ref(db, `rooms/${code}/snapshots/${uid}`), compact);

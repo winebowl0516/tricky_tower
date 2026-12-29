@@ -1,3 +1,6 @@
+import { getPieceLocalBounds } from './core/pieces';
+import { loadSkin, showSkins } from './render/skinPicker';
+import { spellFlight } from './render/spellFlight';
 import { countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
 import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
@@ -11,6 +14,7 @@ import {
   DARK_SPELL_META,
   FIXED_DT,
   LIGHT_SPELL_META,
+  PIXELS_PER_METER,
   MAX_FRAME_DT,
   resolvePlatformChoice,
   RULES,
@@ -266,6 +270,7 @@ let puzzleDropNoticeUntil = 0;
 
 const sound = new SoundEngine(loadPreference(STORAGE_SOUND_KEY, true));
 const renderer = new TowerRenderer(canvas);
+renderer.skin = loadSkin();
 const opponentViews = new Map<string, OpponentView>();
 
 let selectedMode: GameMode = 'race';
@@ -308,6 +313,7 @@ let currentBoardPlatform: PlatformType = 'normal';
 let currentAuthUid: string | null = null;
 
 const mp = new MultiplayerManager({
+  getSkin: () => renderer.skin,
   onConnection: online => appEl.classList.toggle('reconnecting', !online),
   onRoomUpdate: (room) => handleRoomUpdate(room),
   onSpellReceived: (event) => handleIncomingSpell(event),
@@ -706,6 +712,8 @@ function updateModeSelectorUi(): void {
 }
 
 function clearOpponents(): void {
+  renderer.rivals = [];
+  appEl.querySelectorAll('.spell-flight').forEach(orb => orb.remove());
   opponentsPanel.innerHTML = '';
   opponentViews.clear();
   opponentsPanel.classList.add('hidden');
@@ -843,6 +851,7 @@ function handleCastDark(): void {
     sound.playDarkSpellCast();
     const meta = DARK_SPELL_META[spell];
     if (sent) {
+      if (!lowFx) spellFlight(appEl, opponentViews.get(sent.targetUid)?.card, meta.icon, false);
       showMagicBanner(`${meta.icon} 已對「${sent.targetName}」施放「${meta.name}」！`, 'dark');
     }
     return;
@@ -866,6 +875,7 @@ function handleIncomingSpell(event: SpellEvent): void {
   sound.playDarkSpellHit();
   renderer.triggerShake(4.5);
   const meta = DARK_SPELL_META[event.spell];
+  if (!lowFx) spellFlight(appEl, opponentViews.get(event.from)?.card, meta.icon, true);
   showMagicBanner(`⚠️ 受到「${event.fromName}」的 ${meta.icon} ${meta.name}！`, 'dark');
 }
 
@@ -926,6 +936,12 @@ function showCareer(): void {
     puzzle: records.puzzleBestBlocks ? `${records.puzzleBestBlocks} 塊` : '—',
     survival: records.survivalBestMeters ? `${records.survivalBestMeters.toFixed(1)} m` : '—',
     endless: records.endlessBestMeters ? `${records.endlessBestMeters.toFixed(1)} m` : '—',
+  });
+  showSkins(careerPanel, renderer.skin, skin => {
+    renderer.skin = skin;
+    lastNextKind = null;
+    needsIdleRedraw = true;
+    syncHud();
   });
   overlay.querySelector('.overlay-card')?.scrollTo(0, 0);
   careerBack.focus({ preventScroll: true });
@@ -1697,6 +1713,10 @@ function syncOpponents(room: RoomData): void {
     ? room.lastRoundOrder
     : rankRound(room).ranked.map(player => player.uid);
   if (myUid) opponentsPanel.dataset.rank = `你 · 第 ${order.indexOf(myUid) + 1} 名`;
+  renderer.rivals = room.mode === 'race' && !room.winnerId ? others.flatMap(p => {
+    const snap = room.snapshots?.[p.uid];
+    return snap && !p.disconnectedAt ? [{ name: p.name, height: snap.h }] : [];
+  }) : [];
   const activeIds = new Set(others.map((p) => p.uid));
 
   // 移除已離開的對手卡片
@@ -1961,7 +1981,7 @@ function syncHud(): void {
 
   if (snap.nextKind !== lastNextKind) {
     lastNextKind = snap.nextKind;
-    TowerRenderer.renderNextPreview(nextCanvas, snap.nextKind);
+    TowerRenderer.renderNextPreview(nextCanvas, snap.nextKind, renderer.skin);
     nextCanvas.setAttribute('aria-label', `下一個方塊 ${snap.nextKind}`);
   }
 
@@ -1979,6 +1999,17 @@ function syncHud(): void {
     hazardBanner.classList.remove('hidden');
     hazardBanner.classList.add('is-active');
     hazardBanner.textContent = `⚠️ 方塊掉落 · 雷射線最多下降 ${RULES.puzzleDropPenaltyMeters}m／塊`;
+  } else if (screenState === 'playing' && showGuides && snap.mode === 'puzzle' &&
+      snap.active && !snap.active.canTuck && snap.active.projectedLandingY !== null) {
+    const a = snap.active;
+    const box = getPieceLocalBounds(a.kind, a.rotationSteps * Math.PI / 2, a.scale);
+    const gap = snap.puzzleLaserMeters + (snap.active.projectedLandingY - box.maxY + box.minY) / PIXELS_PER_METER;
+    const danger = gap < -1e-6;
+    const amount = Math.abs(gap) < 0.05 ? '不到 0.1 m' : Math.abs(gap).toFixed(1) + ' m';
+    hazardBanner.classList.toggle('hidden', gap > 3);
+    hazardBanner.classList.toggle('is-active', danger);
+    const hint = danger ? `⚠ 預估超線 ${amount}` : gap < 0.05 ? '預估貼線' : `距雷射線約 ${amount}`;
+    if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
   } else if (screenState === 'playing' && h.kind && h.phase !== 'none') {
     const isActive = h.phase === 'active';
     hazardBanner.classList.toggle('is-active', isActive);

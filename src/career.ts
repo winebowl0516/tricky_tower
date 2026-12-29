@@ -148,3 +148,16 @@ export function renderCareer(panel: HTMLElement, best: Record<GameMode, string>)
     list.append(label, value);
   }
 }
+
+/** 外觀沿用成就門檻，不另外儲存解鎖清單。 */
+export function skinRequirements() {
+  const stats = read();
+  function requirement(key: typeof milestones[number][0]): string {
+    const [, , title, , goal] = milestones.find(row => row[0] === key)!;
+    return stats[key] >= goal ? '' : title;
+  }
+  return {
+    classic: '', wood: requirement('tuck'), ice: requirement('puzzleBlocks'),
+    jade: requirement('survivalHeight'), lava: requirement('bestStreak'),
+  };
+}

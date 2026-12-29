@@ -38,6 +38,7 @@ export interface SpellEvent {
 
 /** 透過 Firebase 同步的精簡高塔快照（每座塔約 200~500 bytes） */
 export interface CompactSnapshot {
+  skin?: string;
   /** 目前高度（公尺，1 位小數） */
   h: number;
   /** 本局最高高度（公尺，1 位小數） */
@@ -285,6 +286,7 @@ export function decodeCompactSnapshot(
 
   return {
     seed: '',
+    skin: compact.skin ?? 'classic',
     mode,
     status,
     elapsedSeconds: 0,

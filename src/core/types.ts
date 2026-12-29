@@ -186,6 +186,7 @@ export interface ActivePieceSnapshot {
 
 /** 整座塔的唯讀狀態快照（渲染器與未來 Firebase 同步皆使用此格式） */
 export interface TowerSnapshot {
+  skin?: string;
   seed: string;
   mode: GameMode;
   status: RoundStatus;

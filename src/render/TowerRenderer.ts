@@ -1,3 +1,5 @@
+import { drawUpperSky } from './upperSky';
+import { drawTexture, skinPalette, validSkin, type Skin } from './skins';
 import {
   BLOCK_SIZE,
   CONTROL,
@@ -64,6 +66,9 @@ export interface RenderOptions {
  * 僅依賴唯讀的 TowerSnapshot，不直接存取 Matter.js，方便未來並排渲染遠端玩家的塔。
  */
 export class TowerRenderer {
+  skin: Skin = 'classic';
+  rivals: { name: string; height: number }[] = [];
+  private frameSkin: Skin = 'classic';
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private ripples: { x: number; time: number }[] = [];
@@ -219,6 +224,7 @@ export class TowerRenderer {
   }
 
   render(snapshot: TowerSnapshot, dt: number, options: RenderOptions): void {
+    this.frameSkin = validSkin(snapshot.skin ?? this.skin);
     this.elapsed += dt;
     this.updateEffects(dt);
 
@@ -283,7 +289,10 @@ export class TowerRenderer {
 
     // 2. 遠景雲朵（帶視差捲動，迷你畫布略過以節省效能）
     if (!isCompact) {
-      this.drawClouds(ctx, cameraY, scale, anchorY);
+      ctx.save();
+      ctx.globalAlpha = 1 - clamp01((this.visualHeightMeters - 18) / 22);
+      if (this.visualHeightMeters < 40) this.drawClouds(ctx, cameraY, scale, anchorY);
+      ctx.restore();
     }
 
     // 進入世界座標系（x = 0 在畫面水平正中央）
@@ -339,7 +348,8 @@ export class TowerRenderer {
         ? 0.08 + 0.87 * (0.5 + 0.5 * Math.sin((this.elapsed / MAGIC.ghostPeriodSec) * Math.PI * 2))
         : 1;
     if (!ending && options.showGuides && !isCompact && !isHolding && snapshot.active) {
-      this.drawActiveGuides(ctx, snapshot.active, ghostAlpha);
+      this.drawActiveGuides(ctx, snapshot.active, ghostAlpha,
+        snapshot.mode === 'puzzle' ? -snapshot.puzzleLaserMeters * PIXELS_PER_METER : undefined);
     }
 
     // 8. 已堆疊的物理方塊
@@ -436,6 +446,9 @@ export class TowerRenderer {
     // 12. 螢幕空間地圖干擾（陣風流線、濃霧霧帶、閃電白閃）
     if (!ending && !isCompact) {
       this.drawHazardScreenEffects(ctx, snapshot, effectiveLowFx);
+      if (snapshot.mode === 'race' && snapshot.status === 'playing' && this.rivals.length) {
+        this.drawRivals(ctx, cameraY, anchorY, scale);
+      }
       if (anchorY + (SEA_Y - cameraY) * scale > this.height) {
         for (const ripple of this.ripples) {
           const x = Math.max(20, Math.min(this.width - 20, this.width / 2 + ripple.x * scale));
@@ -514,7 +527,7 @@ export class TowerRenderer {
   }
 
   /** 在右上角小畫布繪製下一個方塊預覽 */
-  static renderNextPreview(canvas: HTMLCanvasElement, kind: PieceKind): void {
+  static renderNextPreview(canvas: HTMLCanvasElement, kind: PieceKind, skin: Skin = 'classic'): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -529,13 +542,13 @@ export class TowerRenderer {
 
     ctx.clearRect(0, 0, w, h);
     const cellSize = kind === 'I' ? 19 : 21;
-    const palette = PIECE_PALETTES[kind];
+    const palette = skinPalette(kind, skin);
     const cells = PIECE_CELLS[kind];
 
     ctx.save();
     ctx.translate(w / 2, h / 2);
     for (const cell of cells) {
-      drawStyledCell(ctx, cell.x * cellSize, cell.y * cellSize, cellSize, palette, false);
+      drawStyledCell(ctx, cell.x * cellSize, cell.y * cellSize, cellSize, palette, false, skin);
     }
     ctx.restore();
   }
@@ -595,9 +608,13 @@ export class TowerRenderer {
     grad.addColorStop(1, rgbStr(bot));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
+    if (heightMeters > 38) {
+      ctx.fillStyle = `rgba(4, 8, 27, ${clamp01((heightMeters - 38) / 16) * .72})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
 
     // 太陽／月亮光暈（省效能模式改為簡潔實心圓，迷你畫布略過）
-    const sunAlpha = clamp01(1 - tNight * 0.9);
+    const sunAlpha = clamp01(1 - tNight * 2.2);
     if (!isCompact && sunAlpha > 0.02) {
       const sunX = this.width * 0.18;
       const sunY = this.height * (0.22 + tSunset * 0.25);
@@ -622,13 +639,14 @@ export class TowerRenderer {
     const starAlpha = clamp01((heightMeters - 14) / 20);
     if (starAlpha > 0.02) {
       for (const s of this.stars) {
-        const twinkle = 0.55 + 0.45 * Math.sin(this.elapsed * 2.4 + s.phase);
+        const twinkle = lowFx ? 0.7 : 0.55 + 0.45 * Math.sin(this.elapsed * 2.4 + s.phase);
         ctx.fillStyle = `rgba(255, 252, 230, ${starAlpha * twinkle})`;
         ctx.beginPath();
         ctx.arc(s.xRatio * this.width, s.yRatio * this.height * 0.85, s.size, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    if (!isCompact) drawUpperSky(ctx, this.width, this.height, heightMeters, this.elapsed, lowFx);
   }
 
   private drawClouds(
@@ -655,6 +673,36 @@ export class TowerRenderer {
       ctx.fill();
       ctx.restore();
     }
+  }
+
+  private drawRivals(ctx: CanvasRenderingContext2D, cameraY: number, anchor: number, scale: number): void {
+    const top = Math.min(120, this.height * 0.24);
+    const bottom = Math.max(top + 50, this.height - 112);
+    const rivals = [...this.rivals].sort((a, b) => b.height - a.height);
+    let next = top;
+    ctx.save();
+    ctx.font = 'bold 12px system-ui';
+    ctx.textBaseline = 'middle';
+    rivals.forEach(({ height, name }, i) => {
+      const target = anchor - (height * PIXELS_PER_METER + cameraY) * scale;
+      const y = Math.min(bottom - (rivals.length - 1 - i) * 25, Math.max(next, target));
+      next = y + 25;
+      const arrow = target < top ? '↑' : target > bottom ? '↓' : '';
+      const width = Math.min(119, this.width * 0.29);
+      const label = Array.from(name).slice(0, this.width < 450 ? 3 : 5).join('');
+      ctx.strokeStyle = '#ffdf85';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(8, y);
+      ctx.lineTo(3, Math.min(bottom, Math.max(top, target)));
+      ctx.stroke();
+      ctx.fillStyle = '#101c37e6';
+      roundRect(ctx, 7, y - 10, width, 21, 7);
+      ctx.fill();
+      ctx.fillStyle = '#fff0b9';
+      ctx.fillText(`${arrow}${label} · ${height.toFixed(1)}m`, 13, y, width - 12);
+    });
+    ctx.restore();
   }
 
   private drawAltitudeRuler(
@@ -1026,14 +1074,14 @@ export class TowerRenderer {
 
   private drawFootprint(
     ctx: CanvasRenderingContext2D, active: NonNullable<TowerSnapshot['active']>,
-    x: number, y: number, tuck: boolean
+    x: number, y: number, tuck: boolean, danger = false
   ): void {
     const unit = BLOCK_SIZE * (active.scale ?? 1);
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(active.rotationSteps * Math.PI / 2);
     ctx.setLineDash([]);
-    ctx.fillStyle = tuck ? '#ffcd4045' : '#25579228';
+    ctx.fillStyle = danger ? '#e11d4866' : tuck ? '#ffcd4045' : '#25579228';
     for (const cell of PIECE_CELLS[active.kind]) {
       const px = (cell.x - 0.5) * unit + 2;
       const py = (cell.y - 0.5) * unit + 2;
@@ -1041,7 +1089,7 @@ export class TowerRenderer {
       ctx.strokeStyle = '#0e28476b';
       ctx.lineWidth = tuck ? 4 : 3;
       ctx.strokeRect(px, py, unit - 4, unit - 4);
-      ctx.strokeStyle = tuck ? '#ffe380' : '#ddfaffda';
+      ctx.strokeStyle = danger ? '#ff476b' : tuck ? '#ffe380' : '#ddfaffda';
       ctx.lineWidth = tuck ? 2.5 : 1.5;
       ctx.strokeRect(px, py, unit - 4, unit - 4);
     }
@@ -1077,7 +1125,8 @@ export class TowerRenderer {
   private drawActiveGuides(
     ctx: CanvasRenderingContext2D,
     active: NonNullable<TowerSnapshot['active']>,
-    ghostAlpha = 1
+    ghostAlpha = 1,
+    laserY?: number
   ): void {
     const exactAngle = active.rotationSteps * (Math.PI / 2);
     const bounds = getPieceLocalBounds(active.kind, exactAngle, active.scale ?? 1);
@@ -1090,8 +1139,11 @@ export class TowerRenderer {
     ctx.save();
     ctx.globalAlpha = Math.max(0.15, ghostAlpha);
 
+    const gap = laserY === undefined || active.projectedLandingY === null
+      ? null : endY - bounds.maxY + bounds.minY - laserY;
+    const danger = gap !== null && gap < -1e-6;
     if (!active.canTuck && active.projectedLandingY !== null && endY - bounds.maxY > active.y + 5) {
-      this.drawFootprint(ctx, active, active.x, endY - bounds.maxY, false);
+      this.drawFootprint(ctx, active, active.x, endY - bounds.maxY, false, danger);
     }
 
     // 只有確認旁邊有窄縫、正在等待塞入指令時，落點輔助線才轉為暖黃。
@@ -1102,7 +1154,7 @@ export class TowerRenderer {
     ctx.fillRect(leftX, startY, rightX - leftX, Math.max(0, endY - startY));
 
     // 左右兩條對齊虛線
-    ctx.strokeStyle = active.canTuck ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 255, 255, 0.6)';
+    ctx.strokeStyle = danger && !active.canTuck ? '#ff5876' : active.canTuck ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
@@ -1134,7 +1186,7 @@ export class TowerRenderer {
   ): void {
     // 藤蔓保留原方塊石磚配色再纏繞常春藤貼圖，其餘詞綴使用專屬配色
     const palette =
-      paletteOverride ?? (modifier && modifier !== 'vine' ? MODIFIER_PALETTES[modifier] : PIECE_PALETTES[kind]);
+      paletteOverride ?? (modifier && modifier !== 'vine' ? MODIFIER_PALETTES[modifier] : skinPalette(kind, this.frameSkin));
     const cells = PIECE_CELLS[kind];
     const cellSize = BLOCK_SIZE * scale;
 
@@ -1163,7 +1215,8 @@ export class TowerRenderer {
     cells.forEach((cell, idx) => {
       const cx = cell.x * cellSize;
       const cy = cell.y * cellSize;
-      drawStyledCell(ctx, cx, cy, cellSize, palette, isMoving);
+      drawStyledCell(ctx, cx, cy, cellSize, palette, isMoving,
+        paletteOverride || modifier || kind === 'cap' ? 'classic' : this.frameSkin);
 
       // 特殊詞綴細節點綴
       if (paletteOverride) {
@@ -1731,7 +1784,8 @@ function drawStyledCell(
   cy: number,
   size: number,
   palette: (typeof PIECE_PALETTES)[PieceKind],
-  isMoving: boolean
+  isMoving: boolean,
+  skin: Skin = 'classic'
 ): void {
   const half = size / 2;
   const x = cx - half;
@@ -1779,6 +1833,7 @@ function drawStyledCell(
   ctx.fillRect(x + pad + bevel + 2, y + pad + bevel + 2, inner - bevel * 2 - 4, 3);
   ctx.globalAlpha = prevAlpha;
 
+  drawTexture(ctx, skin, cx, cy, size);
   // 外框線
   ctx.strokeStyle = palette.border;
   ctx.lineWidth = Math.max(1.4, size * 0.05);
@@ -1887,7 +1942,7 @@ function rgbStr(c: number[]): string {
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
 /** 依各玩家結算時的實際磚塊位置繪製頒獎台縮圖。 */
-export function drawPodiumTower(canvas: HTMLCanvasElement, pieces: readonly PieceSnapshot[]): void {
+export function drawPodiumTower(canvas: HTMLCanvasElement, pieces: readonly PieceSnapshot[], skin: Skin = 'classic'): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const tower = pieces.filter(p => p.y < 0);
@@ -1910,9 +1965,9 @@ export function drawPodiumTower(canvas: HTMLCanvasElement, pieces: readonly Piec
     ctx.rotate(p.angle);
     const size = BLOCK_SIZE * (p.scale ?? 1);
     const palette = p.crown ? CROWN_STONE : p.modifier && p.modifier !== 'vine'
-      ? MODIFIER_PALETTES[p.modifier] : PIECE_PALETTES[p.kind];
+      ? MODIFIER_PALETTES[p.modifier] : skinPalette(p.kind, skin);
     for (const cell of PIECE_CELLS[p.kind]) {
-      drawStyledCell(ctx, cell.x * size, cell.y * size, size, palette, false);
+      drawStyledCell(ctx, cell.x * size, cell.y * size, size, palette, false, p.modifier || p.kind === 'cap' ? 'classic' : skin);
     }
     ctx.restore();
   }

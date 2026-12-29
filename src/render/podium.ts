@@ -1,3 +1,4 @@
+import { validSkin } from './skins';
 import { decodeCompactSnapshot, type RoomData, type RoomPlayer } from '../net/types';
 import { drawPodiumTower } from './TowerRenderer';
 
@@ -23,7 +24,7 @@ export function showPodium(panel: HTMLElement, room: RoomData, players: RoomPlay
       canvas.width = 240;
       canvas.height = 180;
       drawPodiumTower(canvas, decodeCompactSnapshot(tower, room.mode, room.raceTargetMeters,
-        room.activePlatformType, room.seed).stacked);
+        room.activePlatformType, room.seed).stacked, validSkin(tower.skin));
       place.appendChild(canvas);
     }
     const label = document.createElement('strong');
