@@ -1,3 +1,4 @@
+import { countMatch, countSolo, renderCareer } from './career';
 import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
@@ -63,6 +64,7 @@ type ScreenState =
   | 'playing'
   | 'paused'
   | 'result'
+  | 'career'
   | 'leaderboard'
   | 'mp-lobby'
   | 'mp-room'
@@ -166,6 +168,9 @@ const btnFinishPractice = getRequiredEl<HTMLButtonElement>('btn-finish-practice'
 const sharePanel = getRequiredEl<HTMLElement>('share-panel');
 const shareLink = getRequiredEl<HTMLInputElement>('share-link');
 const shareStatus = getRequiredEl<HTMLElement>('share-status');
+const careerBack = getRequiredEl<HTMLButtonElement>('career-back');
+const careerPanel = getRequiredEl<HTMLElement>('career-panel');
+const btnCareer = getRequiredEl<HTMLButtonElement>('btn-career');
 const preferences = getRequiredEl<HTMLDetailsElement>('preferences');
 const playGuide = getRequiredEl<HTMLDetailsElement>('play-guide');
 
@@ -605,6 +610,9 @@ function hideAllOverlaySections(): void {
   modeSelector.classList.add('hidden');
   mpLobbyPanel.classList.add('hidden');
   mpRoomPanel.classList.add('hidden');
+  careerPanel.classList.add('hidden');
+  careerBack.classList.add('hidden');
+  btnCareer.classList.add('hidden');
   leaderboardPanel.classList.add('hidden');
   resultPanel.classList.add('hidden');
   resultLbNote.classList.add('hidden');
@@ -864,6 +872,7 @@ function showMenu(): void {
   btnStart.classList.remove('hidden');
   btnStart.textContent = '開始練習';
   btnMultiplayer.classList.remove('hidden');
+  btnCareer.classList.remove('hidden');
   btnLeaderboard.classList.remove('hidden');
   btnRestart.classList.remove('hidden');
   preferences.classList.remove('hidden');
@@ -873,6 +882,31 @@ function showMenu(): void {
     dailyPanel.classList.remove('hidden');
   }
   previewSelectedMode(shouldAutoRollRandomSeed());
+}
+
+function showCareer(): void {
+  screenState = 'career';
+  hideAllOverlaySections();
+  overlayBadge.textContent = '本機紀錄';
+  overlayBadge.className = 'badge';
+  overlayTitle.textContent = '我的戰績';
+  overlaySubtitle.textContent = '紀錄保存在這台裝置的瀏覽器';
+  overlayDesc.classList.add('hidden');
+  btnMpBackMenu.classList.remove('hidden');
+  careerPanel.classList.remove('hidden');
+  careerBack.classList.remove('hidden');
+  const times = RULES.raceTargets.flatMap(target => {
+    const seconds = records.raceBestSeconds[String(target)];
+    return seconds === undefined ? [] : [`${target} m　${formatTime(seconds)}`];
+  });
+  renderCareer(careerPanel, {
+    race: times.join('\n') || '—',
+    puzzle: records.puzzleBestBlocks ? `${records.puzzleBestBlocks} 塊` : '—',
+    survival: records.survivalBestMeters ? `${records.survivalBestMeters.toFixed(1)} m` : '—',
+    endless: records.endlessBestMeters ? `${records.endlessBestMeters.toFixed(1)} m` : '—',
+  });
+  overlay.querySelector('.overlay-card')?.scrollTo(0, 0);
+  careerBack.focus({ preventScroll: true });
 }
 
 function showLeaderboard(
@@ -1330,6 +1364,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   }
 
   // 單人模式結算
+  if (!DEBUG_MAGIC) countSolo(snap.mode);
   screenState = 'result';
   input.clearHeld();
   btnPause.textContent = '⏸️';
@@ -1480,6 +1515,7 @@ function showMpResult(room: RoomData): void {
   const myUid = mp.getUid();
   const target = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const hasChampion = Boolean(room.championId);
+  if (myUid && !DEBUG_MAGIC) countMatch(room, myUid);
   const isMeTop = hasChampion ? room.championId === myUid : room.winnerId === myUid;
 
   if (!wasResult) {
@@ -1806,6 +1842,11 @@ function resumeSoloRound(): void {
 }
 
 function handlePauseKey(): void {
+  if (screenState === 'career') {
+    showMenu();
+    btnCareer.focus();
+    return;
+  }
   if (roundScene?.viewing) {
     setRoundSceneView(false);
     return;
@@ -2260,6 +2301,8 @@ btnShare.addEventListener('click', async () => {
     }
   }
 });
+btnCareer.addEventListener('click', showCareer);
+careerBack.addEventListener('click', () => { showMenu(); btnCareer.focus(); });
 btnMenu.addEventListener('click', () => showMenu());
 btnMultiplayer.addEventListener('click', () => showMpLobby());
 btnLeaderboard.addEventListener('click', () => showLeaderboard());
