@@ -6,6 +6,7 @@ import {
   push,
   ref,
   remove,
+  runTransaction,
   set,
   update,
   type Unsubscribe,
@@ -50,6 +51,12 @@ function generateRoomCode(): string {
   return code;
 }
 
+function nextHost(room: RoomData): string | null {
+  return Object.values(room.players ?? {})
+    .filter(player => player.uid !== room.hostId)
+    .sort((a, b) => a.joinedAt - b.joinedAt || a.uid.localeCompare(b.uid))[0]?.uid ?? null;
+}
+
 /**
  * Firebase Realtime Database 多人房間管理器。
  * 負責建立／加入房間、伺服器時間校正、節流同步高塔快照、斷線自動移除與勝負判定。
@@ -63,6 +70,7 @@ export class MultiplayerManager {
   private roomUnsub: Unsubscribe | null = null;
   private spellsUnsub: Unsubscribe | null = null;
   private seenSpellIds = new Set<string>();
+  private disconnectSuccessor: string | null = null;
   private serverTimeOffset = 0;
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
@@ -120,10 +128,9 @@ export class MultiplayerManager {
   ): Promise<boolean> {
     try {
       const user = await ensureSignedIn();
+      await this.leaveRoom();
       this.uid = user.uid;
       this.nickname = this.sanitizeName(nickname);
-
-      await this.leaveRoom();
 
       // 嘗試產生尚未被占用的 4 碼房號
       let code = generateRoomCode();
@@ -179,10 +186,9 @@ export class MultiplayerManager {
 
     try {
       const user = await ensureSignedIn();
+      await this.leaveRoom();
       this.uid = user.uid;
       this.nickname = this.sanitizeName(nickname);
-
-      await this.leaveRoom();
 
       const roomSnap = await get(ref(db, `rooms/${code}`));
       if (!roomSnap.exists()) {
@@ -192,6 +198,10 @@ export class MultiplayerManager {
 
       const room = roomSnap.val() as RoomData;
       const players = room.players ? Object.values(room.players) : [];
+      if (!room.players?.[room.hostId]) {
+        this.callbacks.onError('房主已離線，請確認新房號後再加入。');
+        return false;
+      }
       const alreadyIn = Boolean(room.players && room.players[user.uid]);
 
       if (!alreadyIn && players.length >= MAX_PLAYERS) {
@@ -459,16 +469,22 @@ export class MultiplayerManager {
     if (code && uid) {
       try {
         const playerRef = ref(db, `rooms/${code}/players/${uid}`);
-        await onDisconnect(playerRef).cancel();
-        await remove(playerRef);
-
-        // 若我是房主且房裡已無其他玩家，順手清理房間
-        const remaining = room?.players
-          ? Object.keys(room.players).filter((id) => id !== uid)
-          : [];
-        if (room?.hostId === uid && remaining.length === 0) {
-          await remove(ref(db, `rooms/${code}`));
+        const roomRef = ref(db, `rooms/${code}`);
+        if (room?.hostId === uid) {
+          // 交接時若有人同時進出，以最新名單重新選擇，避免誤刪房間。
+          await runTransaction(roomRef, (current: RoomData | null) => {
+            if (!current) return null;
+            if (current.hostId !== uid) return;
+            const successor = nextHost(current);
+            if (!successor) return null;
+            const players = { ...current.players };
+            delete players[uid];
+            return { ...current, players, hostId: successor };
+          }, { applyLocally: false });
+        } else {
+          await remove(playerRef);
         }
+        await onDisconnect(roomRef).cancel();
       } catch {
         // 忽略離開時的清理錯誤
       }
@@ -478,6 +494,7 @@ export class MultiplayerManager {
   private async attachToRoom(code: string): Promise<void> {
     if (!this.uid) return;
     this.currentCode = code;
+    this.disconnectSuccessor = null;
 
     const playerRef = ref(db, `rooms/${code}/players/${this.uid}`);
     await onDisconnect(playerRef).remove();
@@ -486,7 +503,7 @@ export class MultiplayerManager {
     this.roomUnsub = onValue(
       roomRef,
       (snap) => {
-        if (!snap.exists()) {
+        if (!snap.exists() || !this.uid || !snap.child('players').hasChild(this.uid)) {
           this.currentRoom = null;
           this.currentCode = null;
           if (this.roomUnsub) {
@@ -502,7 +519,26 @@ export class MultiplayerManager {
           return;
         }
         const room = snap.val() as RoomData;
+        // 過濾跨回合延遲送達的快照，保留未帶回合編號的舊版資料。
+        for (const [id, snapshot] of Object.entries(room.snapshots ?? {})) {
+          if (snapshot.r != null && snapshot.r !== room.roundId) delete room.snapshots?.[id];
+        }
         this.currentRoom = room;
+        if (this.isHost()) {
+          const successor = nextHost(room);
+          if (successor !== this.disconnectSuccessor) {
+            this.disconnectSuccessor = successor;
+            // 同一筆斷線操作移除房主並交接。
+            const task = successor
+              ? onDisconnect(roomRef).update({ [`players/${room.hostId}`]: null, hostId: successor })
+              : onDisconnect(ref(db, `rooms/${code}/hostId`)).cancel();
+            void task.catch(err => {
+              if (this.currentCode !== code || this.disconnectSuccessor !== successor) return;
+              this.disconnectSuccessor = null;
+              this.callbacks.onError(this.formatError(err, '設定斷線交接失敗'));
+            });
+          }
+        }
         this.checkHostRoundResolution(room);
         if (this.currentRoom === room) this.callbacks.onRoomUpdate(room);
       },
