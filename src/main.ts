@@ -1,3 +1,4 @@
+import { rankRound } from './net/ranking';
 import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
 import { challengeParams, getDailyChallenge, normalizeSeed, parseChallenge, type ChallengeConfig } from './core/challenge';
@@ -1554,6 +1555,10 @@ function syncOpponents(room: RoomData): void {
   }
 
   opponentsPanel.classList.remove('hidden');
+  const order = room.awardedRoundId === room.roundId && room.lastRoundOrder
+    ? room.lastRoundOrder
+    : rankRound(room).ranked.map(player => player.uid);
+  if (myUid) opponentsPanel.dataset.rank = `你 · 第 ${order.indexOf(myUid) + 1} 名`;
   const activeIds = new Set(others.map((p) => p.uid));
 
   // 移除已離開的對手卡片
@@ -1607,7 +1612,7 @@ function syncOpponents(room: RoomData): void {
       opponentViews.set(p.uid, view);
     }
 
-    view.nameEl.textContent = p.name;
+    view.nameEl.textContent = `#${order.indexOf(p.uid) + 1} ${p.name}`;
     const compact = snaps[p.uid];
     if (!compact) {
       view.statEl.textContent = '0.0m';

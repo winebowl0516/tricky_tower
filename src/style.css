@@ -1151,6 +1151,18 @@ body,
   pointer-events: none;
 }
 
+.opponents-panel[data-rank]::before {
+  content: attr(data-rank);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  width: 100%;
+  text-align: center;
+  background: var(--glass-bg);
+  border-radius: 10px;
+  color: #ffe398;
+  font: bold 12px/22px system-ui;
+}
+
 .opp-card {
   width: 136px;
   border-radius: 14px;

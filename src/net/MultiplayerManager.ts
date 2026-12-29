@@ -1,3 +1,4 @@
+import { rankRound } from './ranking';
 import {
   get,
   onChildAdded,
@@ -11,7 +12,7 @@ import {
   update,
   type Unsubscribe,
 } from 'firebase/database';
-import { resolvePlatformChoice, RULES } from '../core/constants';
+import { resolvePlatformChoice } from '../core/constants';
 import { createRandomSeed } from '../core/rng';
 import type { DarkSpellKind, HazardLevel, PlatformChoice, TowerSnapshot } from '../core/types';
 import { db, ensureSignedIn } from './firebase';
@@ -567,93 +568,12 @@ export class MultiplayerManager {
   private checkHostRoundResolution(room: RoomData): void {
     if (!this.isHost() || room.status !== 'playing') return;
 
-    const players = room.players ? Object.values(room.players) : [];
-    if (players.length === 0) return;
-    const snaps = room.snapshots || {};
-
-    let winnerId = room.winnerId;
-    let winnerName = room.winnerName;
-
-    if (!winnerId && room.mode === 'race' && room.raceHostResolves) {
-      const finishers = players.flatMap(player => {
-        const snapshot = snaps[player.uid];
-        return snapshot?.st === 1 && snapshot.r === room.roundId ? [{ player, time: snapshot.t }] : [];
-      });
-      finishers.sort((a, b) => a.time - b.time || a.player.uid.localeCompare(b.player.uid));
-      if (finishers.length) {
-        winnerId = finishers[0].player.uid;
-        winnerName = finishers[0].player.name;
-      }
-    }
-
-    // 生存與益智模式尚未分出勝負時，由房主判定。
-    if (!winnerId && (room.mode === 'survival' || room.mode === 'puzzle')) {
-      const lostIds = new Set<string>();
-      const alive: RoomPlayer[] = [];
-      for (const p of players) {
-        const s = snaps[p.uid];
-        if (s && s.st === 2) lostIds.add(p.uid);
-        else alive.push(p);
-      }
-
-      if (room.mode === 'puzzle') {
-        if (alive.length === 0) {
-          let best = players[0];
-          let bestScore = -1;
-          for (const p of players) {
-            const sc = snaps[p.uid]?.sc ?? 0;
-            if (sc > bestScore) {
-              bestScore = sc;
-              best = p;
-            }
-          }
-          winnerId = best.uid;
-          winnerName = best.name;
-        }
-      } else {
-        // 生存模式
-        if (players.length >= 2 && alive.length === 1 && lostIds.size >= 1) {
-          winnerId = alive[0].uid;
-          winnerName = alive[0].name;
-        } else if (alive.length === 0) {
-          let best = players[0];
-          let bestH = -1;
-          for (const p of players) {
-            const h = snaps[p.uid]?.bh ?? 0;
-            if (h > bestH) {
-              bestH = h;
-              best = p;
-            }
-          }
-          winnerId = best.uid;
-          winnerName = best.name;
-        }
-      }
-    }
-
-    if (!winnerId) return;
-
-    // 2. 尚未為本回合頒發獎盃時，計算名次並原子寫入獎盃與總冠軍
-    if (room.awardedRoundId === room.roundId || this.localAwardedRoundId === room.roundId) {
-      return;
-    }
+    if (room.awardedRoundId === room.roundId || this.localAwardedRoundId === room.roundId) return;
+    const { ranked, decided } = rankRound(room);
+    if (!decided || !ranked.length) return;
+    const winnerId = room.winnerId ?? ranked[0].uid;
+    const winnerName = room.winnerName ?? ranked[0].name;
     this.localAwardedRoundId = room.roundId;
-
-    const ranked = [...players].sort((a, b) => {
-      if (a.uid === winnerId) return -1;
-      if (b.uid === winnerId) return 1;
-      const sa = snaps[a.uid];
-      const sb = snaps[b.uid];
-      if (room.mode === 'puzzle') {
-        return (sb?.sc ?? 0) - (sa?.sc ?? 0);
-      }
-      if (room.mode === 'survival') {
-        const la = sa?.st === 2 ? -1 : sa?.l ?? RULES.survivalLives;
-        const lb = sb?.st === 2 ? -1 : sb?.l ?? RULES.survivalLives;
-        if (la !== lb) return lb - la;
-      }
-      return (sb?.bh ?? sb?.h ?? 0) - (sa?.bh ?? sa?.h ?? 0);
-    });
 
     const nextTrophies: Record<string, number> = { ...(room.trophies || {}) };
     const lastAwarded: Record<string, number> = {};
@@ -682,12 +602,9 @@ export class MultiplayerManager {
       }
     }
 
-    const finalWinnerName =
-      winnerName || players.find((p) => p.uid === winnerId)?.name || '玩家';
-
     void update(ref(db, `rooms/${room.code}`), {
       winnerId,
-      winnerName: finalWinnerName,
+      winnerName,
       awardedRoundId: room.roundId,
       trophies: nextTrophies,
       lastAwarded,
