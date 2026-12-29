@@ -9,7 +9,7 @@ import {
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
-import { getDatabase, onValue, ref } from 'firebase/database';
+import { getDatabase, onValue, ref, set } from 'firebase/database';
 
 /**
  * Firebase Web 應用程式設定（前端公開設定，安全性由 Realtime Database Rules 與登入驗證保護）。
@@ -84,4 +84,16 @@ export function watchOwner(user: User, change: (enabled: boolean) => void): Unsu
     change(auth.currentUser?.uid === user.uid && user.emailVerified && !!user.email &&
       snapshot.child('email').val() === user.email);
   }, () => change(false));
+}
+
+
+/** 公開節點僅存開發者 UID，管理信箱留在私人設定內。 */
+export function watchDeveloper(change: (uid: string | null) => void): Unsubscribe {
+  return onValue(ref(db, 'developerUid'), snap => {
+    change(typeof snap.val() === 'string' ? snap.val() : null);
+  }, () => change(null));
+}
+
+export async function publishDeveloper(uid: string): Promise<void> {
+  if (auth.currentUser?.uid === uid) await set(ref(db, 'developerUid'), uid);
 }

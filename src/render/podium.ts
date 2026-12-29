@@ -1,3 +1,4 @@
+import { markPlayer } from './developer';
 import { validSkin } from './skins';
 import { decodeCompactSnapshot, type RoomData, type RoomPlayer } from '../net/types';
 import { drawPodiumTower } from './TowerRenderer';
@@ -29,6 +30,7 @@ export function showPodium(panel: HTMLElement, room: RoomData, players: RoomPlay
     }
     const label = document.createElement('strong');
     label.textContent = player.name;
+    markPlayer(label, player.uid);
     const step = document.createElement('div');
     step.className = 'podium-step';
     step.textContent = `${i === 0 ? '♛' : i + 1} · ${cups(player.uid)} 盃`;

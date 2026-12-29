@@ -1,3 +1,4 @@
+import { markPlayer } from './developer';
 import type { RoomData, RoomPlayer } from '../net/types';
 
 const metals = [
@@ -34,7 +35,7 @@ export function showMedals(list: HTMLElement, room: RoomData, players: RoomPlaye
   const awards = room.awardedRoundId === room.roundId ? room.lastAwarded : undefined;
   const rows = players.map((p, index) => {
     const rank = order.indexOf(p.uid) + 1 || index + 1;
-    return { name: p.name, mine: p.uid === me, rank, total: room.trophies?.[p.uid] ?? 0, gain: awards?.[p.uid] };
+    return { uid: p.uid, name: p.name, mine: p.uid === me, rank, total: room.trophies?.[p.uid] ?? 0, gain: awards?.[p.uid] };
   });
   // 對手的最後幾次快照可能晚到，避免重播頒獎動畫。
   const key = JSON.stringify([room.code, room.roundId, target, room.championId, rows]);
@@ -56,7 +57,9 @@ export function showMedals(list: HTMLElement, room: RoomData, players: RoomPlaye
         <span>🏆 ${Number(total)} / ${Number(target)}</span></div>
       </div>
       <span class="medal-gain">${gain == null ? '—' : '+' + Number(gain)}<small>本輪獎盃</small></span>`;
-    li.querySelector('strong')!.textContent = name;
+    const label = li.querySelector('strong')!;
+    label.textContent = name;
+    markPlayer(label, row.uid);
     return li;
   });
   list.replaceChildren(...items);

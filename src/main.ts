@@ -1,3 +1,4 @@
+import { isDeveloper, markPlayer, updateDeveloper } from './render/developer';
 import { getPieceLocalBounds } from './core/pieces';
 import { CloudSave } from './net/cloudSave';
 import type { SavedRecords } from './net/profile';
@@ -38,6 +39,8 @@ import {
   signInWithGoogle,
   signOutUser,
   watchOwner,
+  watchDeveloper,
+  publishDeveloper,
 } from './net/firebase';
 import {
   fetchLeaderboard,
@@ -275,6 +278,7 @@ let selectedHazard: HazardLevel = 'normal';
 let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
 interface Ceremony {
+  uid: string;
   awardSeconds: number;
   name: string;
   startAt: number;
@@ -761,12 +765,14 @@ function updateSpectator(room: RoomData, direction = 0): void {
   watchPrev.disabled = watchNext.disabled = candidates.length < 2;
   if (!player) {
     watched = null;
+    markPlayer(watchName, '');
     watchName.textContent = '等待其他玩家';
     watchStat.textContent = '正在同步回合狀態…';
     return;
   }
   const data = room.snapshots![player.uid];
   const name = `觀戰 ${index + 1}/${candidates.length} · ${player.name}`;
+  markPlayer(watchName, player.uid);
   if (watchName.textContent !== name) watchName.textContent = name;
   const switched = watched?.uid !== player.uid;
   if (!switched && watched?.timestamp === data.t) return;
@@ -1126,6 +1132,7 @@ function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoar
 
     li.innerHTML = `<span class="lb-player"><span>${medal}</span>${avatarHtml}<span class="lb-info"><span class="lb-name">${escapeHtml(entry.name + isMe)}</span>${dateText ? `<span class="lb-date">${dateText}</span>` : ''}</span></span><span class="lb-right"><span class="pl-meta">${formatBoardValue(boardId, entry.value)}</span>${seedHtml}</span>`;
 
+    markPlayer(li.querySelector<HTMLElement>('.lb-name')!, entry.uid);
     const seedBtn = li.querySelector<HTMLButtonElement>('.lb-seed-btn');
     if (seedBtn && entry.seed) {
       const targetSeed = entry.seed;
@@ -1263,10 +1270,11 @@ function renderRoomPlayerList(room: RoomData): void {
   for (const p of players) {
     const li = document.createElement('li');
     if (p.uid === myUid) li.classList.add('is-me');
-    const crown = p.uid === room.hostId ? '👑 ' : '';
+    const host = p.uid === room.hostId ? '🏠 ' : '';
     const meTag = p.uid === myUid ? '（你）' : '';
     const cups = room.trophies?.[p.uid] ?? 0;
-    li.innerHTML = `<span>${escapeHtml(crown + p.name + meTag)}</span><span class="pl-meta">🏆 ${cups} / ${target}</span>`;
+    li.innerHTML = `<span>${escapeHtml(host + p.name + meTag)}</span><span class="pl-meta">🏆 ${cups} / ${target}</span>`;
+    markPlayer(li.querySelector('span')!, p.uid);
     roomPlayerList.appendChild(li);
   }
 }
@@ -1676,6 +1684,7 @@ function showMpResult(room: RoomData): void {
       : room.winnerId === myUid ? local : null;
     if (winner) {
       startRoundScene({ ...winner, status: 'won', active: null }, {
+        uid: room.winnerId,
         name: room.winnerName || '玩家',
         awardSeconds: hasChampion && !lowFx && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 2.7 : 1.15,
         startAt: room.ceremony?.startAt ?? mp.getServerNow(),
@@ -1775,7 +1784,7 @@ function syncOpponents(room: RoomData): void {
   if (myUid) opponentsPanel.dataset.rank = `你 · 第 ${order.indexOf(myUid) + 1} 名`;
   renderer.rivals = room.mode === 'race' && !room.winnerId ? others.flatMap(p => {
     const snap = room.snapshots?.[p.uid];
-    return snap && !p.disconnectedAt ? [{ name: p.name, height: snap.h }] : [];
+    return snap && !p.disconnectedAt ? [{ name: (isDeveloper(p.uid) ? '👑' : '') + p.name, height: snap.h }] : [];
   }) : [];
   const activeIds = new Set(others.map((p) => p.uid));
 
@@ -1832,6 +1841,7 @@ function syncOpponents(room: RoomData): void {
       opponentViews.set(p.uid, view);
     }
 
+    markPlayer(view.nameEl, p.uid);
     view.nameEl.textContent = `#${order.indexOf(p.uid) + 1} ${p.name}`;
     const compact = snaps[p.uid];
     if (!compact) {
@@ -2187,7 +2197,7 @@ function previewSelectedMode(rerollSeed = false): void {
 }
 
 function getSortedPlayers(room: RoomData): RoomPlayer[] {
-  const list = room.players ? Object.values(room.players) : [];
+  const list = Object.entries(room.players ?? {}).filter(([uid, player]) => uid === player.uid).map(([, player]) => player);
   return list.sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
 }
 
@@ -2499,6 +2509,8 @@ function refreshProfile(): void {
   }
 }
 
+watchDeveloper(updateDeveloper);
+
 onAuthChange((user) => {
   const previous = currentAuthUid;
   if (isGoogleUser(user)) {
@@ -2535,6 +2547,11 @@ onAuthChange((user) => {
       stopOwner = watchOwner(user, enabled => {
         if (currentAuthUid !== user.uid || developer === enabled) return;
         developer = enabled;
+        if (enabled && !isDeveloper(user.uid)) {
+          void publishDeveloper(user.uid).catch(() => {
+            if (currentAuthUid === user.uid) showMpError('開發者徽章同步失敗，請稍後重新登入。');
+          });
+        }
         if (!enabled) unlimited = false;
         setDeveloperUnlocks(enabled);
         syncOwnerTools();
@@ -2799,7 +2816,7 @@ function loop(now: number): void {
     const elapsed = animating && !reducedMotion ? Math.min(scene.duration, Math.max(0, progress)) : scene.duration;
     if (viewing) {
       const counted = getCountedPieces(scene, elapsed);
-      const label = ceremony ? `本輪冠軍 · ${ceremony.name}` : scene.mode === 'puzzle' ? '已計入的方塊'
+      const label = ceremony ? `本輪冠軍 · ${isDeveloper(ceremony.uid) ? '👑 ' : ''}${ceremony.name}` : scene.mode === 'puzzle' ? '已計入的方塊'
         : scene.mode === 'survival' ? '本局最高高度' : '競速塔頂';
       const value = scene.mode === 'puzzle' ? `${counted} 塊`
         : scene.mode === 'survival' ? `${snapshot.bestHeightMeters.toFixed(1)} m`

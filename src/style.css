@@ -2230,3 +2230,29 @@ input:focus-visible {
   pointer-events: none;
   z-index: 17;
 }
+
+/* 驗證徽章獨立於暱稱，窄版對手卡和頒獎台只顯示皇冠。 */
+#app .developer-name {
+  color: #ffdf88;
+  font-weight: 800;
+}
+.developer-name::before {
+  content: "👑 開發者";
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  border: 1px solid #ffdf8880;
+  border-radius: 6px;
+  background: #452a12;
+  color: #ffe5a0;
+  font-size: 11px;
+  line-height: 1.4;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.opp-name.developer-name::before,
+.podium-place .developer-name::before {
+  content: "👑";
+  padding: 0 2px;
+  margin-right: 2px;
+}

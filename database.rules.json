@@ -1,5 +1,10 @@
 {
   "rules": {
+    "developerUid": {
+      ".read": true,
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'google.com' && auth.token.email_verified == true && auth.token.email != null && auth.token.email == root.child('ownerAccess/email').val() && newData.val() == auth.uid",
+      ".validate": "newData.isString()"
+    },
     "ownerAccess": {
       ".read": "auth != null && auth.token.firebase.sign_in_provider == 'google.com' && auth.token.email_verified == true && auth.token.email != null && auth.token.email == data.child('email').val()",
       ".write": false
