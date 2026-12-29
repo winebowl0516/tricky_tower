@@ -510,6 +510,15 @@ body,
   display: none;
 }
 
+#app.race-overview .touch-controls {
+  display: none;
+}
+
+#app.race-overview .hazard-banner {
+  top: auto;
+  bottom: max(22px, env(safe-area-inset-bottom));
+}
+
 .result-item {
   display: flex;
   flex-direction: column;

@@ -19,7 +19,7 @@ import type {
   TowerSnapshot,
   VineLinkSnapshot,
 } from '../core/types';
-import { getCountedPieces, type RoundScene } from './roundScene';
+import { createRoundScene, getCountedPieces, type RoundScene } from './roundScene';
 
 const SCORED_STONE = { base: '#22d3ee', light: '#cffafe', dark: '#0e7490', border: '#155e75', accent: '#ecfeff' };
 const CROWN_STONE = { base: '#ecac42', light: '#fff0b7', dark: '#a45923', border: '#6e3919', accent: '#fef3c7' };
@@ -221,7 +221,12 @@ export class TowerRenderer {
     const widthScale = this.width / desiredWorldWidth;
     const fittedScale = Math.min(1.18, Math.max(minScale, Math.min(widthScale, this.height / desiredWorldHeight)));
     let scale = isCompact ? fittedScale : Math.min(fittedScale, widthScale);
-    const ending = options.ending;
+    const raceOverview = !isCompact && !options.ending && snapshot.mode === 'race' && snapshot.raceHoldSeconds > 0
+      ? createRoundScene(snapshot)
+      : null;
+    const ending = options.ending ?? (raceOverview
+      ? { scene: raceOverview, elapsed: snapshot.raceHoldSeconds }
+      : undefined);
     let cameraX = 0;
     let cameraY = snapshot.cameraTargetY;
     let anchorY = this.height * (isCompact ? 0.76 : 0.72);

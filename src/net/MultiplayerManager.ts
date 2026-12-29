@@ -67,6 +67,7 @@ export class MultiplayerManager {
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
   private lastPublishedLives = -1;
+  private lastPublishedRacePhase: 'crown' | 'sealed' | null = null;
   /** 房主本地鎖，避免在非同步寫入完成前對同一回合重複頒獎 */
   private localAwardedRoundId = -1;
 
@@ -273,6 +274,7 @@ export class MultiplayerManager {
       this.lastPublishAt = 0;
       this.lastPublishedStatus = null;
       this.lastPublishedLives = -1;
+      this.lastPublishedRacePhase = null;
 
       const nextSeed = createRandomSeed();
       const nextPlatform = resolvePlatformChoice(
@@ -289,6 +291,7 @@ export class MultiplayerManager {
         seed: nextSeed,
         startAt: this.getServerNow() + COUNTDOWN_MS,
         roundId: nextRoundId,
+        raceHostResolves: nextMode === 'race' ? true : null,
         trophies: nextTrophies,
         winnerId: null,
         winnerName: null,
@@ -337,21 +340,25 @@ export class MultiplayerManager {
   /** 節流推送自己的高塔快照（重要狀態改變時會立即推送） */
   publishSnapshot(snapshot: TowerSnapshot, force = false): void {
     if (!this.currentCode || !this.uid) return;
-    if (this.currentRoom?.status !== 'playing') return;
+    const room = this.currentRoom;
+    if (room?.status !== 'playing') return;
 
     const now = performance.now();
     const statusChanged = snapshot.status !== this.lastPublishedStatus;
     const livesChanged = snapshot.lives !== this.lastPublishedLives;
+    const racePhase = snapshot.raceHoldSeconds > 0 ? 'sealed' : snapshot.active?.crown ? 'crown' : null;
+    const racePhaseChanged = racePhase !== this.lastPublishedRacePhase;
 
-    if (!force && !statusChanged && !livesChanged && now - this.lastPublishAt < PUBLISH_INTERVAL_MS) {
+    if (!force && !statusChanged && !livesChanged && !racePhaseChanged && now - this.lastPublishAt < PUBLISH_INTERVAL_MS) {
       return;
     }
 
     this.lastPublishAt = now;
     this.lastPublishedStatus = snapshot.status;
     this.lastPublishedLives = snapshot.lives;
+    this.lastPublishedRacePhase = racePhase;
 
-    const compact = encodeCompactSnapshot(snapshot);
+    const compact = { ...encodeCompactSnapshot(snapshot), r: room.roundId, t: this.getServerNow() };
     void set(ref(db, `rooms/${this.currentCode}/snapshots/${this.uid}`), compact).catch(() => {
       // 忽略單次網路抖動錯誤
     });
@@ -403,15 +410,27 @@ export class MultiplayerManager {
     return { targetUid: target.uid, targetName: target.name };
   }
 
-  /** 宣告自己獲勝（安全規則會確保只有第一位寫入者生效） */
-  async claimVictory(): Promise<void> {
-    if (!this.currentCode || !this.uid || !this.currentRoom) return;
-    if (this.currentRoom.winnerId) return;
+  /** 新房間由房主依封頂快照結算。舊房間仍同步寫入勝負與快照。 */
+  async claimVictory(snapshot: TowerSnapshot): Promise<void> {
+    const { currentCode: code, currentRoom: room, uid, nickname } = this;
+    if (!code || !uid || room?.status !== 'playing' || snapshot.mode !== 'race' || snapshot.status !== 'won') return;
+    const compact = { ...encodeCompactSnapshot(snapshot), r: room.roundId, t: this.getServerNow() };
     try {
-      await set(ref(db, `rooms/${this.currentCode}/winnerId`), this.uid);
-      await set(ref(db, `rooms/${this.currentCode}/winnerName`), this.nickname);
-    } catch {
-      // 若已被其他人搶先寫入則忽略
+      if (room.winnerId || (room.raceHostResolves && room.players?.[room.hostId])) {
+        await set(ref(db, `rooms/${code}/snapshots/${uid}`), compact);
+      } else {
+        await update(ref(db, `rooms/${code}`), {
+          winnerId: uid,
+          winnerName: nickname,
+          [`snapshots/${uid}`]: compact,
+        });
+      }
+    } catch (err) {
+      const current = this.currentRoom;
+      if (this.currentCode !== code || current?.roundId !== room.roundId || current.status !== 'playing') return;
+      // 若另一名玩家已先獲勝，仍送出自己的完成快照。
+      if (current.winnerId && current.winnerId !== uid) this.publishSnapshot(snapshot, true);
+      else this.callbacks.onError(this.formatError(err, '同步競速結算失敗'));
     }
   }
 
@@ -434,6 +453,7 @@ export class MultiplayerManager {
     this.lastPublishAt = 0;
     this.lastPublishedStatus = null;
     this.lastPublishedLives = -1;
+    this.lastPublishedRacePhase = null;
     this.localAwardedRoundId = -1;
 
     if (code && uid) {
@@ -484,7 +504,7 @@ export class MultiplayerManager {
         const room = snap.val() as RoomData;
         this.currentRoom = room;
         this.checkHostRoundResolution(room);
-        this.callbacks.onRoomUpdate(room);
+        if (this.currentRoom === room) this.callbacks.onRoomUpdate(room);
       },
       (err) => {
         this.callbacks.onError(this.formatError(err, '房間連線中斷'));
@@ -507,7 +527,7 @@ export class MultiplayerManager {
     });
   }
 
-  /** 房主負責：1) 判定生存／益智回合結束 2) 在回合結束後頒發錦標賽獎盃（3 / 2 / 1 / 0）與總冠軍 */
+  /** 房主判定回合勝負，再一起寫入名次、獎盃與總冠軍。 */
   private checkHostRoundResolution(room: RoomData): void {
     if (!this.isHost() || room.status !== 'playing') return;
 
@@ -518,7 +538,19 @@ export class MultiplayerManager {
     let winnerId = room.winnerId;
     let winnerName = room.winnerName;
 
-    // 1. 生存與益智模式尚未分出勝負時，由房主判定
+    if (!winnerId && room.mode === 'race' && room.raceHostResolves) {
+      const finishers = players.flatMap(player => {
+        const snapshot = snaps[player.uid];
+        return snapshot?.st === 1 && snapshot.r === room.roundId ? [{ player, time: snapshot.t }] : [];
+      });
+      finishers.sort((a, b) => a.time - b.time || a.player.uid.localeCompare(b.player.uid));
+      if (finishers.length) {
+        winnerId = finishers[0].player.uid;
+        winnerName = finishers[0].player.name;
+      }
+    }
+
+    // 生存與益智模式尚未分出勝負時，由房主判定。
     if (!winnerId && (room.mode === 'survival' || room.mode === 'puzzle')) {
       const lostIds = new Set<string>();
       const alive: RoomPlayer[] = [];

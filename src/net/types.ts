@@ -64,6 +64,8 @@ export interface CompactSnapshot {
   is?: [number, number][];
   /** 更新時間戳 */
   t: number;
+  /** 發送快照時所在的回合 */
+  r?: number;
 }
 
 export interface RoomData {
@@ -88,6 +90,8 @@ export interface RoomData {
   startAt: number;
   /** 回合序號（每次開始遞增，確保各端辨識新的一局） */
   roundId: number;
+  /** 新版競速回合由房主依完成快照結算。舊房間沿用原本的勝負通報。 */
+  raceHostResolves?: boolean;
   /** 單回合第一名（用來觸發回合結算） */
   winnerId?: string;
   winnerName?: string;

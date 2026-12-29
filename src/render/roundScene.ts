@@ -32,7 +32,8 @@ function pieceBounds(piece: PieceSnapshot): ViewBounds {
 
 export function createRoundScene(snapshot: TowerSnapshot): RoundScene | null {
   const { mode } = snapshot;
-  if (mode === 'endless' || (mode === 'race' && snapshot.status !== 'won')) return null;
+  if (mode === 'endless' ||
+      (mode === 'race' && snapshot.status !== 'won' && snapshot.raceHoldSeconds <= 0)) return null;
 
   const bounds = { left: -BLOCK_SIZE, right: BLOCK_SIZE, top: 0, bottom: BLOCK_SIZE };
   function include(box: ViewBounds): void {
@@ -50,27 +51,16 @@ export function createRoundScene(snapshot: TowerSnapshot): RoundScene | null {
       bottom: segment.topY + segment.h,
     });
   }
-  let highest: ViewBounds | null = null;
-  let crown: ViewBounds | null = null;
   for (const piece of snapshot.stacked) {
-    const box = pieceBounds(piece);
-    include(box);
-    if (piece.crown) crown = box;
-    if ((piece.stable || mode !== 'race') && (!highest || box.top < highest.top)) highest = box;
+    include(pieceBounds(piece));
   }
-  const raceTop = crown ?? highest;
-  if (mode === 'race' && !raceTop) return null;
 
   const pieceOrder = new Map<number, number>();
   const cellTotals = [0];
   const scene: RoundScene = { mode, bounds, duration: 1.65, pieceOrder, cellTotals, countStep: 0 };
-  if (mode === 'race' && raceTop) {
-    scene.bounds = {
-      left: raceTop.left - 3 * BLOCK_SIZE,
-      right: raceTop.right + 3 * BLOCK_SIZE,
-      top: raceTop.top - 4 * BLOCK_SIZE,
-      bottom: raceTop.bottom + 5 * BLOCK_SIZE,
-    };
+  if (mode === 'race') {
+    bounds.top -= BLOCK_SIZE;
+    scene.duration = snapshot.raceHoldRequired;
   } else if (mode === 'puzzle') {
     const laserY = -snapshot.puzzleLaserMeters * PIXELS_PER_METER;
     const safePieces = snapshot.stacked
