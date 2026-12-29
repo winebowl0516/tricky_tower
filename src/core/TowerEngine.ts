@@ -92,6 +92,8 @@ interface ActivePieceState {
   isHardDropping: boolean;
   /** 接觸側邊有缺口的台面時，僅等待塞入指令。 */
   tuckContact: { y: number; timeLeft: number } | null;
+  /** 正沿已確認的側向入口移動。 */
+  tuckTravel: boolean;
   /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
   nudgeCooldown: number;
   modifier: PieceModifier | null;
@@ -370,7 +372,7 @@ export class TowerEngine {
 
   /** 左右移動半格（-1 往左，1 往右）；若途中遇阻則盡量貼近並輕推側面方塊 */
   moveHorizontal(dir: -1 | 1): void {
-    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
+    if (!this.active || this.active.isHardDropping || this.active.tuckTravel || this.isRaceHolding()) return;
 
     const piece = this.active;
     const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
@@ -379,11 +381,11 @@ export class TowerEngine {
     const limit = dir < 0 ? minCenterX : maxCenterX;
     const entrance = this.findTuckEntrance(piece, dir, limit);
     if (entrance !== null) {
-      piece.x = piece.prevX = piece.targetX = entrance;
-      piece.y += CONTROL.tuckEntryDepthPx;
-      piece.prevY = piece.y;
+      piece.targetX = entrance.x;
+      piece.y = piece.prevY = entrance.y;
       piece.angle = piece.prevAngle = piece.rotationSteps * HALF_PI;
       piece.tuckContact = null;
+      piece.tuckTravel = true;
       this.events.onMove?.();
       return;
     }
@@ -423,7 +425,7 @@ export class TowerEngine {
   }
 
   private tryRotate(dir: -1 | 1, ignoreLock: boolean): boolean {
-    if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return false;
+    if (!this.active || this.active.isHardDropping || this.active.tuckTravel || this.isRaceHolding()) return false;
     if (!ignoreLock && this.active.rotationLocked) {
       this.events.onRotateBlocked?.();
       return false;
@@ -483,6 +485,10 @@ export class TowerEngine {
   hardDrop(): void {
     if (!this.active || this.active.isHardDropping || this.isRaceHolding()) return;
     this.active.isHardDropping = true;
+    if (this.active.tuckTravel) {
+      this.active.tuckTravel = false;
+      this.active.targetX = this.active.x;
+    }
     this.active.x = this.trySlideHorizontal(this.active.x, this.active.targetX);
     this.active.targetX = this.active.x;
     this.active.angle = this.active.rotationSteps * HALF_PI;
@@ -668,11 +674,9 @@ export class TowerEngine {
     const spawnRefY = Math.min(this.cameraDesiredY, this.highestStableY);
     const extraOffset = scale > 1 ? BLOCK_SIZE * 1.6 : 0;
     const spawnY = practice
-      ? TUCK_PRACTICE.shelfTopY - 2 * BLOCK_SIZE - 12
+      ? TUCK_PRACTICE.floorTopY - BLOCK_SIZE / 2 - 5
       : Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
     const alignedX = practice ? TUCK_PRACTICE.startX : this.alignToHalfGrid(0, kind, 0, scale);
-    const rotationSteps = practice ? 1 : 0;
-    const angle = rotationSteps * HALF_PI;
 
     this.active = {
       id: this.nextId++,
@@ -681,12 +685,13 @@ export class TowerEngine {
       y: spawnY,
       prevX: alignedX,
       prevY: spawnY,
-      prevAngle: angle,
+      prevAngle: 0,
       targetX: alignedX,
-      rotationSteps,
-      angle,
+      rotationSteps: 0,
+      angle: 0,
       isHardDropping: false,
       tuckContact: null,
+      tuckTravel: false,
       nudgeCooldown: 0,
       modifier,
       scale,
@@ -721,6 +726,10 @@ export class TowerEngine {
       : this.softDropHeld
         ? CONTROL.softDropSpeed
         : CONTROL.normalFallSpeed;
+    if (piece.tuckTravel) {
+      this.advanceSideTuck(piece, dt);
+      if (piece.tuckTravel) return;
+    }
     const contact = piece.tuckContact;
     if (contact && contact.timeLeft > 0) {
       const supported = !this.depenetrateActivePiece() &&
@@ -798,7 +807,7 @@ export class TowerEngine {
       }
 
       piece.y = nextY;
-      if (piece.tuckContact && piece.y >= piece.tuckContact.y + CONTROL.tuckEntryDepthPx) {
+      if (piece.tuckContact && piece.y >= piece.tuckContact.y + CONTROL.tuckVerticalReachPx) {
         piece.tuckContact = null;
       }
       remainingY -= stepY;
@@ -1251,93 +1260,112 @@ export class TowerEngine {
       this.findTuckEntrance(piece, 1, PLAYFIELD_HALF_WIDTH - bounds.maxX) !== null;
   }
 
-  private findTuckEntrance(piece: ActivePieceState, dir: -1 | 1, limit: number): number | null {
-    const { kind, y, rotationSteps, scale } = piece;
-    // 在目前位置能繼續落下時，方向鍵照常做半格移動。
-    const depth = CONTROL.tuckEntryDepthPx;
-    if (!this.wouldCollide(kind, piece.x, y + depth, rotationSteps, false, scale)) return null;
-
-    const obstacles = this.getObstacles();
-    const probes = scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
+  private findTuckEntrance(piece: ActivePieceState, dir: -1 | 1, limit: number): { x: number; y: number } | null {
+    const { kind, x, y, scale, rotationSteps } = piece;
     const angle = rotationSteps * HALF_PI;
-    const descentSteps = Math.ceil(depth / CONTROL.maxCollisionStep);
-    const blockedSideAt = (x: number): number | null => {
-      for (let step = descentSteps; step > 0; step--) {
-        const offset = depth * step / descentSteps;
-        let side = 0;
-        const hitBody = this.findProbeCollision(kind, x, y + offset, angle, scale, probes, (hit, probe) => {
-          if (hit.depth <= 0.001) return false;
-          if (Math.abs(hit.normal.x) > Math.abs(hit.normal.y)) {
-            side = Math.sign(hit.normal.x) * (hit.bodyA === probe ? 1 : -1);
-          }
-          return true;
-        }, obstacles);
-        if (hitBody) return side;
-      }
-      return null;
+    const bounds = getPieceLocalBounds(kind, angle, scale);
+    const reach = CONTROL.tuckVerticalReachPx;
+    const approach = Math.min(HALF_BLOCK, (limit - x) * dir);
+    if (approach <= 0) return null;
+
+    // 先看方塊前緣附近有沒有上蓋，避免在空地和直落槽做側塞探測。
+    const front = x + (dir > 0 ? bounds.maxX : bounds.minX);
+    const frontEnd = front + dir * approach;
+    const top = y + bounds.minY;
+    const obstacles = this.getObstacles();
+    const hasRoof = obstacles.some(body => body.parts.some(part =>
+      (part !== body || body.parts.length === 1) &&
+      part.bounds.min.x < Math.max(front, frontEnd) &&
+      part.bounds.max.x > Math.min(front, frontEnd) &&
+      part.bounds.min.y < top + reach &&
+      part.bounds.max.y > top - reach
+    ));
+    if (!hasRoof) return null;
+
+    const probes = scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
+    const blockedSide = (testX: number, testY: number): number | null => {
+      let side = 0;
+      let sideWall = false;
+      const collision = this.findProbeCollision(kind, testX, testY, angle, scale, probes, (hit, probe) => {
+        if (hit.depth <= 0.001) return false;
+        if (Math.abs(hit.normal.y) <= Math.abs(hit.normal.x)) {
+          // 長條的前段可能先擦過上蓋邊角，其餘方格仍要檢查上下接觸。
+          sideWall = true;
+          return false;
+        }
+        side = Math.sign(hit.normal.y) * (hit.bodyA === probe ? 1 : -1);
+        return true;
+      }, obstacles);
+      return collision ? side : sideWall ? 0 : null;
     };
+    const inPocket = (testX: number, testY: number): boolean =>
+      blockedSide(testX, testY - reach) === 1 && blockedSide(testX, testY + reach) === -1;
 
-    let previousSide: number | null = blockedSideAt(piece.x);
-    if (previousSide === null) return null;
-    let previousX = piece.x;
-    const distance = Math.min(HALF_BLOCK, (limit - piece.x) * dir);
-    const steps = Math.ceil(distance * 2);
-    for (let i = 1; i <= steps; i++) {
-      const x = piece.x + dir * distance * i / steps;
-      if (this.wouldCollide(kind, x, y, rotationSteps, true, scale)) break;
-      const side = blockedSideAt(x);
-      let entrance: number | null = side === null ? x : null;
-      if (previousSide === dir && side === -dir) {
-        // 兩側都是牆時，補查相鄰取樣之間的次像素空隙。
-        let from = previousX;
-        let to = x;
-        for (let probe = 0; probe < 8; probe++) {
-          const mid = (from + to) / 2;
-          const midSide = blockedSideAt(mid);
-          if (midSide === null) {
-            entrance = mid;
-            break;
-          }
-          if (midSide === dir) from = mid;
-          else if (midSide === -dir) to = mid;
-          else break;
-        }
-      }
+    const steps = Math.ceil(approach / CONTROL.maxCollisionStep);
+    for (let step = 1; step <= steps; step++) {
+      const entryX = x + dir * approach * step / steps;
+      const entryY = this.findSideTuckHeight(y, reach, candidate => blockedSide(entryX, candidate));
+      if (entryY === null || !inPocket(entryX, entryY)) continue;
 
-      if (entrance !== null) {
-        const center = this.centerTuckEntrance(entrance, blockedSideAt);
-        if (center !== null && (center - piece.x) * dir > 0 && (limit - center) * dir >= 0) {
-          const move = center - piece.x;
-          const sweepSteps = Math.ceil(Math.abs(move));
-          for (let j = 1; j <= sweepSteps; j++) {
-            const sweepX = piece.x + move * j / sweepSteps;
-            if (this.wouldCollide(kind, sweepX, y, rotationSteps, true, scale)) return null;
-          }
-          return center;
-        }
+      const clearAt = (testX: number, testY: number) => blockedSide(testX, testY) === null;
+      if (!this.isTuckPathClear(y, entryY, testY => clearAt(x, testY)) ||
+          !this.isTuckPathClear(x, entryX, testX => clearAt(testX, entryY))) continue;
+
+      // 找到側口後，在同一高度繼續探測，最多推進一個方塊寬度。
+      const maxDistance = Math.min(approach + bounds.maxX - bounds.minX, (limit - x) * dir);
+      let distance = Math.abs(entryX - x);
+      let endX = entryX;
+      while (distance < maxDistance) {
+        distance = Math.min(maxDistance, distance + CONTROL.maxCollisionStep);
+        const candidateX = x + dir * distance;
+        if (!clearAt(candidateX, entryY) || !inPocket(candidateX, entryY)) break;
+        endX = candidateX;
       }
-      previousX = x;
-      previousSide = side;
+      return { x: endX, y: entryY };
     }
     return null;
   }
 
-  private centerTuckEntrance(x: number, blockedSideAt: (x: number) => number | null): number | null {
-    const reach = CONTROL.tuckWallProbePx;
-    if (blockedSideAt(x - reach) === null || blockedSideAt(x + reach) === null) return null;
+  private findSideTuckHeight(y: number, reach: number, blockedSide: (y: number) => number | null): number | null {
+    let top = y - reach;
+    let bottom = y + reach;
+    if (blockedSide(top) !== 1 || blockedSide(bottom) !== -1) return null;
+    // 以上下兩側的接觸法線夾出可用高度，縫隙不到 1px 也可對準。
+    for (let step = 0; step < 12; step++) {
+      const mid = (top + bottom) / 2;
+      const side = blockedSide(mid);
+      if (side === null) return mid;
+      if (side === 1) top = mid;
+      else if (side === -1) bottom = mid;
+      else return null;
+    }
+    return null;
+  }
 
-    const edges = [-1, 1].map(dir => {
-      let free = x;
-      let wall = x + dir * reach;
-      for (let step = 0; step < 8; step++) {
-        const mid = (free + wall) / 2;
-        if (blockedSideAt(mid) === null) free = mid;
-        else wall = mid;
-      }
-      return free;
-    });
-    const center = (edges[0] + edges[1]) / 2;
-    return blockedSideAt(center) === null ? center : null;
+  private isTuckPathClear(from: number, to: number, clearAt: (value: number) => boolean): boolean {
+    const steps = Math.max(1, Math.ceil(Math.abs(to - from) / CONTROL.maxCollisionStep));
+    for (let step = 1; step <= steps; step++) {
+      if (!clearAt(from + (to - from) * step / steps)) return false;
+    }
+    return true;
+  }
+
+  private advanceSideTuck(piece: ActivePieceState, dt: number): void {
+    const distance = piece.targetX - piece.x;
+    const advance = Math.min(Math.abs(distance), CONTROL.horizontalMoveSpeed * dt);
+    const nextX = piece.x + Math.sign(distance) * advance;
+    const probes = piece.scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
+    const obstacles = this.getObstacles();
+    const clear = this.isTuckPathClear(piece.x, nextX, x =>
+      !this.findProbeCollision(piece.kind, x, piece.y, piece.rotationSteps * HALF_PI, piece.scale, probes,
+        hit => hit.depth > 0.001, obstacles)
+    );
+    if (clear) piece.x = nextX;
+    if (!clear || advance >= Math.abs(distance)) {
+      piece.targetX = piece.x;
+      piece.tuckTravel = false;
+      piece.tuckContact = { y: piece.y, timeLeft: 0 };
+    }
   }
 
   private evaluateTower(dt: number): void {
@@ -1435,8 +1463,9 @@ export class TowerEngine {
         this.finishRound('lost', 'tuck_miss');
       } else {
         const { x, y, angle } = this.getPieceWorldTransform(piece);
-        const atBottom = y + 2 * BLOCK_SIZE >= TUCK_PRACTICE.floorTopY - 3;
-        if (atBottom && Math.abs(x) < 1.5 && Math.abs(Math.cos(angle)) < 0.08) {
+        const { openingLeft, openingRight, openingHeight, floorTopY } = TUCK_PRACTICE;
+        const inside = x - 2 * BLOCK_SIZE >= openingLeft - 1 && x + 2 * BLOCK_SIZE <= openingRight + 1;
+        if (inside && y < floorTopY && y > floorTopY - openingHeight && Math.abs(Math.sin(angle)) < 0.08) {
           this.finishRound('won', 'tuck_success');
         } else if (piece.stable) {
           this.finishRound('lost', 'tuck_miss');
@@ -1523,16 +1552,13 @@ export class TowerEngine {
     for (const body of this.platformBodies) {
       Matter.Composite.remove(this.world, body);
     }
-    const { shelfTopY, floorTopY } = TUCK_PRACTICE;
+    const { openingLeft, openingRight, openingHeight, floorTopY } = TUCK_PRACTICE;
+    const roofTopY = floorTopY - openingHeight - BLOCK_SIZE;
     const segments = this.tuckPracticeTiming
       ? [
-          ...[-1, 1].map(dir => ({
-            cx: dir * BLOCK_SIZE,
-            topY: shelfTopY,
-            w: BLOCK_SIZE,
-            h: floorTopY - shelfTopY,
-          })),
-          { cx: 0, topY: floorTopY, w: 3 * BLOCK_SIZE, h: BLOCK_SIZE },
+          { cx: 0, topY: floorTopY, w: 11 * BLOCK_SIZE, h: BLOCK_SIZE },
+          { cx: (openingLeft + openingRight) / 2, topY: roofTopY, w: openingRight - openingLeft, h: BLOCK_SIZE },
+          { cx: openingRight + BLOCK_SIZE / 2, topY: roofTopY, w: BLOCK_SIZE, h: floorTopY - roofTopY },
         ]
       : getPlatformSegments(type, this.seed);
     this.platformSegments = segments;

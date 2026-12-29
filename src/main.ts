@@ -1654,8 +1654,8 @@ function showTuckPracticeOverlay(timing: TuckPracticeTiming, won?: boolean): voi
     ? `慢速練習 · 塞入時機 ${TUCK_PRACTICE.relaxedInputWindow} 秒`
     : `實戰節奏 · 塞入時機 ${CONTROL.tuckInputWindow} 秒`;
   overlayDesc.textContent = won
-    ? '直條已落到槽底。你可以原地重練，或切換練習節奏。'
-    : '直條靠近台面時，朝缺口輕點右鍵一次，再讓它落到槽底。';
+    ? '長條已從側邊塞到上蓋底下。你可以原地重練，或切換練習節奏。'
+    : '長條在側邊入口左側。靠近入口時輕點右鍵一次，讓它橫移到上蓋底下。';
   btnStart.textContent = finished ? '再試一次' : '繼續練習';
   btnStart.classList.remove('hidden');
   btnTuckTiming.textContent = relaxed ? '切換到實戰節奏' : '切換到慢速練習';
@@ -1770,10 +1770,9 @@ function syncHud(): void {
   const h = snap.hazard;
   if (screenState === 'playing' && tuckPractice) {
     const active = snap.active;
-    let hint = '等直條滑到槽底';
-    if (active && Math.abs(active.x) >= 1.5) {
-      hint = `靠近缺口時輕點 ${active.x < 0 ? '→' : '←'} 一次`;
-    }
+    const hint = active && active.targetX < TUCK_PRACTICE.openingLeft
+      ? '靠近側邊入口時輕點 → 一次'
+      : '讓長條從側邊滑進上蓋底下';
     if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
     hazardBanner.classList.remove('hidden', 'is-active');
   } else if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&

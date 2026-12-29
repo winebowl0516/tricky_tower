@@ -326,10 +326,8 @@ export const CONTROL = {
   maxCollisionStep: 4,
   /** 只有確認旁邊有窄縫時，才等待方向鍵的時間（秒） */
   tuckInputWindow: 0.7,
-  /** 以方塊兩側的碰撞確認是窄口，避免一般移出台面也觸發塞塊 */
-  tuckWallProbePx: 8,
-  /** 找到缺口時，沿著已驗證的路徑送入入口的距離 */
-  tuckEntryDepthPx: 8,
+  /** 找側邊入口時可微調的高度，亦用於辨識上緣和底面。 */
+  tuckVerticalReachPx: 8,
   /** 空中方塊往側面頂住已堆疊方塊時，施加的溫和水平推力（用來撐開微縫或輕推歪掉的方塊） */
   gentleNudgeSpeed: 0.42,
   /** 方塊放下後到生成下一塊的短暫間隔（秒） */
@@ -347,12 +345,14 @@ export const CONTROL = {
   arrInterval: 0.036,
 } as const;
 
-/** 固定的直條塞塊練習關卡，沿用一般模式的碰撞與鎖定流程。 */
+/** 固定的側邊塞塊練習關卡，沿用一般模式的碰撞與鎖定流程。 */
 export const TUCK_PRACTICE = {
   relaxedInputWindow: 2.5,
-  shelfTopY: -3 * BLOCK_SIZE,
-  floorTopY: BLOCK_SIZE / 3,
-  startX: -10,
+  floorTopY: 0,
+  openingLeft: 0,
+  openingRight: 4.5 * BLOCK_SIZE,
+  openingHeight: BLOCK_SIZE,
+  startX: -2 * BLOCK_SIZE - 3,
 } as const;
 
 export interface PiecePalette {
