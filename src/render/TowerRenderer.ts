@@ -9,12 +9,13 @@ import {
   PLATFORM_HALF_WIDTH,
   PLATFORM_WIDTH,
 } from '../core/constants';
-import { getPieceLocalBounds, PIECE_CELLS } from '../core/pieces';
+import { getPieceLocalBounds, getPieceTopY, PIECE_CELLS } from '../core/pieces';
 import type {
   FloatingIslandSnapshot,
   PieceKind,
   PieceModifier,
   PlatformSegment,
+  PieceSnapshot,
   TowerSnapshot,
   VineLinkSnapshot,
 } from '../core/types';
@@ -327,7 +328,7 @@ export class TowerRenderer {
         false,
         false,
         !scored && Boolean(piece.vineWrapped || piece.modifier === 'vine'),
-        scored ? SCORED_STONE : undefined
+        scored ? SCORED_STONE : piece.crown ? CROWN_STONE : undefined
       );
     }
 
@@ -352,12 +353,14 @@ export class TowerRenderer {
         snapshot.active.scale ?? 1,
         Boolean(snapshot.active.rotationLocked),
         Boolean(snapshot.active.dizzy),
-        snapshot.active.modifier === 'vine'
+        snapshot.active.modifier === 'vine',
+        snapshot.active.crown ? CROWN_STONE : undefined
       );
     }
 
     // 10. 世界空間地圖干擾（閃電預警／劈落、以及精準遮住第 2~4 層的局部濃霧）
-    if (ending?.scene.cap) this.drawCrownLayer(ctx, ending.scene.cap, ending.elapsed);
+    const crown = snapshot.stacked.find(piece => piece.crown);
+    if (crown) this.drawCrownFlag(ctx, crown);
 
     if (!ending && !isCompact && snapshot.hazard.kind === 'lightning' && snapshot.hazard.phase !== 'none') {
       this.drawLightningWorld(ctx, snapshot, snapshot.cameraTargetY);
@@ -379,26 +382,17 @@ export class TowerRenderer {
     ctx.restore();
   }
 
-  private drawCrownLayer(ctx: CanvasRenderingContext2D, cap: NonNullable<RoundScene['cap']>, elapsed: number): void {
-    const drop = Math.max(0, Math.min(1, (elapsed - 0.28) / 0.76));
-    const size = cap.width / Math.max(2, Math.round(cap.width / (BLOCK_SIZE * 0.61)));
-    const count = Math.round(cap.width / size);
-    const y = cap.y - size / 2 - (1 - drop * drop) * BLOCK_SIZE * 2.4;
-    for (let index = 0; index < count; index++) {
-      drawStyledCell(ctx, cap.x - cap.width / 2 + size * (index + 0.5), y, size, CROWN_STONE, false);
-    }
-
-    if (drop === 1) {
-      const flagBase = y - size / 2;
-      ctx.fillStyle = '#fef3c7';
-      ctx.fillRect(cap.x - 1.5, flagBase - BLOCK_SIZE * 0.9, 3, BLOCK_SIZE * 0.9);
-      ctx.fillStyle = '#fb7185';
-      ctx.beginPath();
-      ctx.moveTo(cap.x, flagBase - BLOCK_SIZE * 0.9);
-      ctx.lineTo(cap.x + BLOCK_SIZE * 0.65, flagBase - BLOCK_SIZE * 0.72);
-      ctx.lineTo(cap.x, flagBase - BLOCK_SIZE * 0.54);
-      ctx.fill();
-    }
+  private drawCrownFlag(ctx: CanvasRenderingContext2D, crown: PieceSnapshot): void {
+    const x = crown.x;
+    const flagBase = getPieceTopY(crown.kind, crown.y, crown.angle, crown.scale ?? 1);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(x - 1.5, flagBase - BLOCK_SIZE * 0.9, 3, BLOCK_SIZE * 0.9);
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.moveTo(x, flagBase - BLOCK_SIZE * 0.9);
+    ctx.lineTo(x + BLOCK_SIZE * 0.65, flagBase - BLOCK_SIZE * 0.72);
+    ctx.lineTo(x, flagBase - BLOCK_SIZE * 0.54);
+    ctx.fill();
   }
 
   /** 在右上角小畫布繪製下一個方塊預覽 */
@@ -823,7 +817,7 @@ export class TowerRenderer {
       ctx.font = '700 13px "Fredoka", "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`保持穩定！${leftSec}s`, 0, barY - 4);
+      ctx.fillText(`封頂完成 · ${leftSec}s 後結算`, 0, barY - 4);
     }
 
     ctx.restore();

@@ -22,6 +22,7 @@ export interface RoomPlayer {
 
 /** [kindIndex, x, y, angle * 100, flags?]（極致省流量的精簡方塊格式） */
 export type CompactPiece = [number, number, number, number] | [number, number, number, number, number];
+export const COMPACT_CROWN_FLAG = 1 << 5;
 
 /** 透過 Firebase 即時傳遞的黑魔法攻擊事件 */
 export interface SpellEvent {
@@ -41,7 +42,7 @@ export interface CompactSnapshot {
   bh: number;
   /** 剩餘愛心（生存模式） */
   l: number;
-  /** 競速模式達標累積秒數（2 位小數） */
+  /** 競速封頂後已經過的觀賞時間（2 位小數） */
   rh: number;
   /** 益智模式雷射線高度（1 位小數） */
   pl?: number;
@@ -123,25 +124,27 @@ const MODIFIER_LIST: readonly PieceModifier[] = ['vine', 'rock', 'ice', 'bouncy'
 function encodePieceFlags(
   modifier?: PieceModifier | null,
   scale?: number,
-  vineWrapped?: boolean
+  vineWrapped?: boolean,
+  crown?: boolean
 ): number {
   const modCode = modifier ? MODIFIER_LIST.indexOf(modifier) + 1 : 0;
   const giantBit = (scale ?? 1) > 1.5 ? 8 : 0;
   const vineBit = vineWrapped ? 16 : 0;
-  return modCode | giantBit | vineBit;
+  return modCode | giantBit | vineBit | (crown ? COMPACT_CROWN_FLAG : 0);
 }
 
 function decodePieceFlags(flags?: number): {
   modifier: PieceModifier | null;
   scale: number;
   vineWrapped: boolean;
+  crown: boolean;
 } {
-  if (!flags) return { modifier: null, scale: 1, vineWrapped: false };
+  if (!flags) return { modifier: null, scale: 1, vineWrapped: false, crown: false };
   const modCode = flags & 7;
   const modifier = modCode > 0 ? MODIFIER_LIST[modCode - 1] ?? null : null;
   const scale = (flags & 8) !== 0 ? MAGIC.giantScale : 1;
   const vineWrapped = (flags & 16) !== 0;
-  return { modifier, scale, vineWrapped };
+  return { modifier, scale, vineWrapped, crown: (flags & COMPACT_CROWN_FLAG) !== 0 };
 }
 
 function encodeCompactPiece(
@@ -151,9 +154,10 @@ function encodeCompactPiece(
   angle: number,
   modifier?: PieceModifier | null,
   scale?: number,
-  vineWrapped?: boolean
+  vineWrapped?: boolean,
+  crown?: boolean
 ): CompactPiece {
-  const flags = encodePieceFlags(modifier, scale, vineWrapped);
+  const flags = encodePieceFlags(modifier, scale, vineWrapped, crown);
   if (flags > 0) {
     return [kindToIndex(kind), Math.round(x), Math.round(y), Math.round(angle * 100), flags];
   }
@@ -185,7 +189,8 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
         item.angle,
         item.modifier,
         item.scale,
-        item.vineWrapped
+        item.vineWrapped,
+        item.crown
       )
     ),
     a: snap.active
@@ -195,7 +200,9 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
           snap.active.y,
           snap.active.angle,
           snap.active.modifier,
-          snap.active.scale
+          snap.active.scale,
+          undefined,
+          snap.active.crown
         )
       : null,
     ...(islands ? { is: islands } : {}),
@@ -213,7 +220,7 @@ export function decodeCompactSnapshot(
   const status: RoundStatus = compact.st === 1 ? 'won' : compact.st === 2 ? 'lost' : 'playing';
   const stacked = Array.isArray(compact.s)
     ? compact.s.map((arr, idx) => {
-        const { modifier, scale, vineWrapped } = decodePieceFlags(arr[4]);
+        const { modifier, scale, vineWrapped, crown } = decodePieceFlags(arr[4]);
         return {
           id: idx + 1,
           kind: indexToKind(arr[0]),
@@ -224,6 +231,7 @@ export function decodeCompactSnapshot(
           modifier,
           scale,
           vineWrapped,
+          crown,
         };
       })
     : [];
@@ -231,7 +239,7 @@ export function decodeCompactSnapshot(
   const active =
     Array.isArray(compact.a) && compact.a.length >= 4
       ? (() => {
-          const { modifier, scale } = decodePieceFlags(compact.a[4]);
+          const { modifier, scale, crown } = decodePieceFlags(compact.a[4]);
           return {
             id: 9999,
             kind: indexToKind(compact.a[0]),
@@ -244,6 +252,7 @@ export function decodeCompactSnapshot(
             projectedLandingY: null,
             modifier,
             scale,
+            crown,
           };
         })()
       : null;

@@ -36,6 +36,7 @@ import {
 } from './net/leaderboard';
 import { DEFAULT_TARGET_TROPHIES, MultiplayerManager } from './net/MultiplayerManager';
 import {
+  COMPACT_CROWN_FLAG,
   decodeCompactSnapshot,
   type MultiplayerMode,
   type RoomData,
@@ -622,7 +623,7 @@ function updateModeSelectorUi(): void {
   if (selectedMode === 'race') {
     const best = records.raceBestSeconds[String(selectedRaceTarget)];
     modeRecord.textContent = best !== undefined ? `🏆 最佳通關：${formatTime(best)}` : '最佳通關：尚無紀錄';
-    overlayDesc.textContent = `將高塔穩定疊過 ${selectedRaceTarget}m 終點線並撐住 ${RULES.raceHoldSeconds} 秒即過關！挑戰最快通關時間。`;
+    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，再親手把金色封頂方塊放到塔頂。`;
   } else if (selectedMode === 'survival') {
     modeRecord.textContent =
       records.survivalBestMeters > 0
@@ -1163,7 +1164,7 @@ function startRoundScene(snapshot: TowerSnapshot): void {
   if (!scene) return;
   roundScene = { scene, snapshot, startedAt: performance.now(), viewing: false, hold: false };
   btnViewRoundScene.classList.remove('hidden');
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setRoundSceneView(true);
+  if (scene.mode !== 'race' && !matchMedia('(prefers-reduced-motion: reduce)').matches) setRoundSceneView(true);
 }
 
 function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSnapshot): void {
@@ -1293,7 +1294,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     overlayBadge.textContent = `🏁 競速 ${snap.raceTargetMeters}m · 勝利`;
     overlayBadge.className = 'badge badge-win';
     overlayTitle.textContent = '挑戰成功！';
-    overlaySubtitle.textContent = '穩穩站上終點線了！';
+    overlaySubtitle.textContent = '你親手完成了最後一層！';
     overlayDesc.textContent = isNewRecord
       ? '太厲害了！你刷新了這個高度的最快通關紀錄！'
       : '想挑戰更快的秒數，或試試更高的終點線嗎？';
@@ -1599,7 +1600,10 @@ function syncOpponents(room: RoomData): void {
       view.pillEl.classList.remove('hidden');
     } else if (room.mode === 'race' && compact.rh > 0) {
       const left = Math.max(0, RULES.raceHoldSeconds - compact.rh).toFixed(1);
-      view.pillEl.textContent = `🏁 ${left}s`;
+      view.pillEl.textContent = `封頂完成 · ${left}s`;
+      view.pillEl.classList.remove('hidden');
+    } else if (room.mode === 'race' && ((compact.a?.[4] ?? 0) & COMPACT_CROWN_FLAG) !== 0) {
+      view.pillEl.textContent = '準備封頂';
       view.pillEl.classList.remove('hidden');
     } else {
       view.pillEl.classList.add('hidden');
@@ -1772,7 +1776,12 @@ function syncHud(): void {
 
   // 益智模式用同一個提示位置顯示掉落懲罰。
   const h = snap.hazard;
-  if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&
+  if (screenState === 'playing' && snap.mode === 'race' &&
+      (snap.raceHoldSeconds > 0 || (snap.active?.crown && h.phase === 'none'))) {
+    const hint = snap.raceHoldSeconds > 0 ? '🏁 封頂完成' : '🏁 把金色方塊放到塔頂';
+    if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
+    hazardBanner.classList.remove('hidden', 'is-active');
+  } else if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&
       performance.now() < puzzleDropNoticeUntil) {
     hazardBanner.classList.remove('hidden');
     hazardBanner.classList.add('is-active');
@@ -2353,7 +2362,7 @@ function loop(now: number): void {
         : scene.mode === 'survival' ? '本局最高高度' : '競速塔頂';
       const value = scene.mode === 'puzzle' ? `${scene.cellTotals[counted]} 格`
         : scene.mode === 'survival' ? `${snapshot.bestHeightMeters.toFixed(1)} m`
-        : elapsed < 1.04 ? '蓋最後一層' : '封頂完成';
+        : '封頂完成';
       if (roundSceneLabel.textContent !== label) roundSceneLabel.textContent = label;
       if (roundSceneValue.textContent !== value) roundSceneValue.textContent = value;
       if (animating && elapsed >= scene.duration) setRoundSceneView(false);

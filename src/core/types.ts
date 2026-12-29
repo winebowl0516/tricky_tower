@@ -150,6 +150,8 @@ export interface PieceSnapshot {
   scale?: number;
   /** 是否已被藤蔓融合成一體（保留原色並纏繞藤蔓貼圖） */
   vineWrapped?: boolean;
+  /** 競速最後的封頂方塊。 */
+  crown?: boolean;
 }
 
 /** 正在空中受玩家操控的方塊快照 */
@@ -164,6 +166,7 @@ export interface ActivePieceSnapshot {
   isHardDropping: boolean;
   /** 接觸台面後，旁邊有可用方向鍵塞入的缺口。 */
   canTuck?: boolean;
+  crown?: boolean;
   /** 預計最先碰到的下方 Y 座標（用於繪製落點輔助線，null 表示下方無阻擋） */
   projectedLandingY: number | null;
   /** 魔法詞綴（藤蔓／岩石／寒冰／彈力） */
@@ -187,9 +190,9 @@ export interface TowerSnapshot {
   elapsedSeconds: number;
   /** 競速模式目標高度（公尺） */
   raceTargetMeters: number;
-  /** 競速模式目前穩定撐在終點線上的累積秒數 */
+  /** 競速封頂後已經過的觀賞時間 */
   raceHoldSeconds: number;
-  /** 競速模式達標所需撐住的總秒數 */
+  /** 競速封頂後的總觀賞時間 */
   raceHoldRequired: number;
   /** 生存模式剩餘愛心 */
   lives: number;

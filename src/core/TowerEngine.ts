@@ -135,7 +135,8 @@ export class TowerEngine {
   private config: GameConfig;
   private status: RoundStatus = 'playing';
   private elapsedSeconds = 0;
-  private raceHoldSeconds = 0;
+  private raceHoldSeconds: number | null = null;
+  private raceCrownId: number | null = null;
   private lastHoldTickSec = -1;
   private lives: number;
   private puzzleLaserMeters: number = RULES.puzzleStartMeters;
@@ -282,7 +283,8 @@ export class TowerEngine {
     this.softDropHeld = false;
     this.status = 'playing';
     this.elapsedSeconds = 0;
-    this.raceHoldSeconds = 0;
+    this.raceHoldSeconds = null;
+    this.raceCrownId = null;
     this.lastHoldTickSec = -1;
     this.puzzleLaserMeters = RULES.puzzleStartMeters;
     this.puzzleScore = 0;
@@ -340,9 +342,9 @@ export class TowerEngine {
     return this.seed;
   }
 
-  /** 是否正處於競速模式達標後的 2 秒鎖定等待期 */
+  /** 封頂後暫停操作與計時，讓玩家觀看實際放好的方塊。 */
   private isRaceHolding(): boolean {
-    return this.status === 'playing' && this.config.mode === 'race' && this.raceHoldSeconds > 0;
+    return this.status === 'playing' && this.raceHoldSeconds !== null;
   }
 
   /** 左右移動半格（-1 往左，1 往右）；若途中遇阻則盡量貼近並輕推側面方塊 */
@@ -489,11 +491,11 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 進行中才計時與更新地圖干擾；競速達標倒數 2 秒內凍結空中方塊（什麼都不能做，專心等倒數）
+    // 1. 進行中才計時與更新地圖干擾。封頂後仍推進物理，但停表並停止干擾。
     if (this.status === 'playing') {
-      this.elapsedSeconds += dt;
-      this.updateHazards(dt);
       if (!this.isRaceHolding()) {
+        this.elapsedSeconds += dt;
+        this.updateHazards(dt);
         this.updateActivePiece(dt);
       } else {
         this.softDropHeld = false;
@@ -532,6 +534,7 @@ export class TowerEngine {
         modifier: item.modifier,
         scale: item.scale,
         vineWrapped: item.vineWrapped,
+        crown: item.id === this.raceCrownId,
       };
     });
 
@@ -552,6 +555,7 @@ export class TowerEngine {
         rotationSteps: this.active.rotationSteps,
         isHardDropping: this.active.isHardDropping,
         canTuck: Boolean(this.active.tuckContact && this.active.tuckContact.timeLeft > 0),
+        crown: this.active.id === this.raceCrownId,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
         modifier: this.active.modifier,
         scale: this.active.scale,
@@ -581,7 +585,7 @@ export class TowerEngine {
       status: this.status,
       elapsedSeconds: this.elapsedSeconds,
       raceTargetMeters: this.config.raceTargetMeters,
-      raceHoldSeconds: this.raceHoldSeconds,
+      raceHoldSeconds: this.raceHoldSeconds ?? 0,
       raceHoldRequired: RULES.raceHoldSeconds,
       lives: this.lives,
       maxLives: this.config.maxLives,
@@ -606,15 +610,15 @@ export class TowerEngine {
     };
   }
 
-  private spawnNextPiece(): void {
-    const kind = this.bag.draw();
+  private spawnNextPiece(asCrown = false): void {
+    const kind = asCrown ? 'I' : this.bag.draw();
     let scale = 1;
     let modifier: PieceModifier | null = null;
     let rotationLocked = false;
     let dizzy = false;
     let ghost = false;
 
-    if (this.config.magicEnabled) {
+    if (this.config.magicEnabled && !asCrown) {
       if (this.pendingLightModifier) {
         modifier = this.pendingLightModifier;
         this.pendingLightModifier = null;
@@ -647,7 +651,9 @@ export class TowerEngine {
 
     const spawnRefY = Math.min(this.cameraDesiredY, this.highestStableY);
     const extraOffset = scale > 1 ? BLOCK_SIZE * 1.6 : 0;
-    const spawnY = Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
+    const spawnY = asCrown
+      ? spawnRefY - 4 * BLOCK_SIZE
+      : Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
     const alignedX = this.alignToHalfGrid(0, kind, 0, scale);
 
     this.active = {
@@ -672,6 +678,7 @@ export class TowerEngine {
       dizzyTimer: MAGIC.dizzyIntervalSec,
       ghost,
     };
+    if (asCrown) this.raceCrownId = this.active.id;
   }
 
   /** 確保方塊邊緣對齊半格刻度，左右微調時視覺最整齊 */
@@ -831,6 +838,11 @@ export class TowerEngine {
       return;
     }
     const exactAngle = piece.rotationSteps * HALF_PI;
+    const bottomY = piece.y + getPieceLocalBounds(piece.kind, exactAngle, piece.scale).maxY;
+    const crown = piece.id === this.raceCrownId;
+    const sealed = crown && !isFreeFall &&
+      bottomY <= -this.config.raceTargetMeters * PIXELS_PER_METER + HALF_BLOCK;
+    if (crown && !sealed) this.raceCrownId = null;
     const colliders = PIECE_COLLIDERS[piece.kind];
     const unit = BLOCK_SIZE * piece.scale;
 
@@ -905,9 +917,9 @@ export class TowerEngine {
 
     const releaseVy = isFreeFall
       ? currentFallSpeed / 60
-      : piece.isHardDropping
+      : !sealed && piece.isHardDropping
         ? CONTROL.releaseVyHard
-        : this.softDropHeld
+        : !sealed && this.softDropHeld
           ? CONTROL.releaseVySoft
           : CONTROL.releaseVyNormal;
     Matter.Body.setVelocity(body, { x: 0, y: releaseVy });
@@ -955,10 +967,9 @@ export class TowerEngine {
     }
 
     if (!isFreeFall) {
-      const bounds = getPieceLocalBounds(piece.kind, exactAngle, piece.scale);
       this.events.onLand?.({
         x: piece.x,
-        y: piece.y + bounds.maxY,
+        y: bottomY,
         kind: piece.kind,
         hard: piece.isHardDropping,
         modifier: piece.modifier,
@@ -976,6 +987,10 @@ export class TowerEngine {
     }
     this.active = null;
     this.spawnTimer = CONTROL.spawnDelay;
+    if (sealed) {
+      this.raceHoldSeconds = 0;
+      this.resetHazardState();
+    }
   }
 
   private resetHazardState(): void {
@@ -1406,22 +1421,21 @@ export class TowerEngine {
       }
     }
 
-    // 競速模式勝負判定：穩定高度達標並撐住指定秒數
+    // 競速達標後發放封頂方塊，實際放好後才開始觀賞倒數。
     if (this.status === 'playing' && this.config.mode === 'race') {
-      if (this.heightMeters >= this.config.raceTargetMeters) {
+      if (this.raceHoldSeconds !== null) {
         this.raceHoldSeconds += dt;
         const secondsLeft = Math.ceil(Math.max(0, RULES.raceHoldSeconds - this.raceHoldSeconds));
         if (secondsLeft > 0 && secondsLeft !== this.lastHoldTickSec) {
           this.lastHoldTickSec = secondsLeft;
           this.events.onHoldTick?.(secondsLeft);
         }
-        if (this.raceHoldSeconds >= RULES.raceHoldSeconds) {
+        if (this.raceHoldSeconds + 1e-9 >= RULES.raceHoldSeconds) {
           this.raceHoldSeconds = RULES.raceHoldSeconds;
           this.finishRound('won', 'race_win');
         }
-      } else {
-        this.raceHoldSeconds = 0;
-        this.lastHoldTickSec = -1;
+      } else if (this.raceCrownId === null && this.heightMeters >= this.config.raceTargetMeters) {
+        this.spawnNextPiece(true);
       }
     }
 
@@ -1679,7 +1693,7 @@ export class TowerEngine {
 
   /** 承受來自對手的黑魔法 */
   receiveDarkSpell(spell: DarkSpellKind): void {
-    if (this.status !== 'playing' || !this.config.magicEnabled) return;
+    if (this.status !== 'playing' || !this.config.magicEnabled || this.isRaceHolding()) return;
     if (this.config.mode === 'puzzle') return;
 
     if (spell === 'giant') {
