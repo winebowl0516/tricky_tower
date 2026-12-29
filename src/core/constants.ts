@@ -361,8 +361,9 @@ export interface PiecePalette {
   accent: string;
 }
 
-/** 7 種方塊的奇幻繪本石磚配色 */
+/** 方塊的奇幻繪本石磚配色 */
 export const PIECE_PALETTES: Record<PieceKind, PiecePalette> = {
+  cap: { base: '#ecac42', light: '#fff0b7', dark: '#a45923', border: '#6e3919', accent: '#fef3c7' },
   I: {
     base: '#38bdf8',
     light: '#bae6fd',

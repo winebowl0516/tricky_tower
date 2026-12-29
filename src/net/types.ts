@@ -119,7 +119,7 @@ export interface RoomData {
   spells?: Record<string, SpellEvent>;
 }
 
-const KIND_LIST: readonly PieceKind[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
+const KIND_LIST: readonly PieceKind[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L', 'cap'];
 
 function kindToIndex(kind: PieceKind): number {
   const idx = KIND_LIST.indexOf(kind);

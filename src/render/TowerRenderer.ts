@@ -23,7 +23,7 @@ import type {
 } from '../core/types';
 import { createRoundScene, getCountedPieces, pieceCountTime, type RoundScene } from './roundScene';
 
-const CROWN_STONE = { base: '#ecac42', light: '#fff0b7', dark: '#a45923', border: '#6e3919', accent: '#fef3c7' };
+const CROWN_STONE = PIECE_PALETTES.cap;
 
 interface Particle {
   x: number;

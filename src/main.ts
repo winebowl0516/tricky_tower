@@ -683,7 +683,7 @@ function updateModeSelectorUi(): void {
   if (selectedMode === 'race') {
     const best = records.raceBestSeconds[String(selectedRaceTarget)];
     modeRecord.textContent = best !== undefined ? `🏆 最佳通關：${formatTime(best)}` : '最佳通關：尚無紀錄';
-    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，放上金色封頂方塊後連續穩住 ${RULES.raceHoldSeconds} 秒。`;
+    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，放上金色拱形蓋後連續穩住 ${RULES.raceHoldSeconds} 秒。`;
   } else if (selectedMode === 'survival') {
     modeRecord.textContent =
       records.survivalBestMeters > 0

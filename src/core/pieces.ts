@@ -1,8 +1,12 @@
 import { BLOCK_SIZE } from './constants';
 import type { GridCell, PieceKind } from './types';
 
-/** 原始四格方塊座標（單位：格） */
+/** 原始方塊座標（單位：格） */
 const RAW_SHAPES: Record<PieceKind, readonly GridCell[]> = {
+  cap: [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 },                 { x: 2, y: 1 },
+  ],
   I: [
     { x: 0, y: 0 },
     { x: 1, y: 0 },
@@ -48,7 +52,7 @@ const RAW_SHAPES: Record<PieceKind, readonly GridCell[]> = {
 };
 
 /**
- * 將每個方塊的 4 個方格偏移至「幾何質心 = (0, 0)」。
+ * 將每個方塊的各個方格偏移至「幾何質心 = (0, 0)」。
  * 這樣 Matter.js 複合剛體的旋轉中心會與渲染座標完全一致。
  */
 function centerCells(cells: readonly GridCell[]): readonly GridCell[] {
@@ -58,6 +62,7 @@ function centerCells(cells: readonly GridCell[]): readonly GridCell[] {
 }
 
 export const PIECE_CELLS: Record<PieceKind, readonly GridCell[]> = {
+  cap: centerCells(RAW_SHAPES.cap),
   I: centerCells(RAW_SHAPES.I),
   O: centerCells(RAW_SHAPES.O),
   T: centerCells(RAW_SHAPES.T),
@@ -76,11 +81,16 @@ export interface ColliderRect {
 }
 
 /**
- * 將每個四格方塊合併為最少數量的長方形碰撞盒（1~2 塊）。
+ * 將方塊合併為平整的長方形碰撞盒（一般方塊 1～2 塊，拱形蓋 3 塊）。
  * 可大幅減少 Matter.js 接觸點數量，並確保底面為完全平直的線段，避免圓角與接縫造成的抖動。
  * 每一組的面積加權質心皆精確等於 (0, 0)，與 PIECE_CELLS 完全對齊。
  */
 export const PIECE_COLLIDERS: Record<PieceKind, readonly ColliderRect[]> = {
+  cap: [
+    { cx: 0, cy: -0.4, w: 3, h: 1 },
+    { cx: -1, cy: 0.6, w: 1, h: 1 },
+    { cx: 1, cy: 0.6, w: 1, h: 1 },
+  ],
   I: [{ cx: 0, cy: 0, w: 4, h: 1 }],
   O: [{ cx: 0, cy: 0, w: 2, h: 2 }],
   T: [
@@ -105,7 +115,7 @@ export const PIECE_COLLIDERS: Record<PieceKind, readonly ColliderRect[]> = {
   ],
 };
 
-/** 計算指定旋轉角度（弧度）下，4 個方格的中心像素偏移（支援縮放倍率） */
+/** 計算指定旋轉角度（弧度）下，各個方格的中心像素偏移（支援縮放倍率） */
 export function getRotatedCellOffsets(kind: PieceKind, angle: number, scale = 1): GridCell[] {
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);

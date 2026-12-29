@@ -1,5 +1,5 @@
-/** 經典七種四格方塊類型 */
-export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L';
+/** 七種一般方塊和競速專用的五格拱形蓋 */
+export type PieceKind = 'I' | 'O' | 'T' | 'S' | 'Z' | 'J' | 'L' | 'cap';
 
 /** 遊戲模式：競速、生存、益智（下降死亡線）、無盡練習 */
 export type GameMode = 'race' | 'survival' | 'puzzle' | 'endless';

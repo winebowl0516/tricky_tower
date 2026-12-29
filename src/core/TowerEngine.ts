@@ -15,7 +15,7 @@ import {
   PLAYFIELD_HALF_WIDTH,
   RULES,
 } from './constants';
-import { getPieceLocalBounds, getPieceTopY, getRotatedCellOffsets, PIECE_COLLIDERS } from './pieces';
+import { getPieceLocalBounds, getPieceTopY, getRotatedCellOffsets, PIECE_CELLS, PIECE_COLLIDERS } from './pieces';
 import { createRandomSeed, PieceBag, SeededRng } from './rng';
 import type {
   ActivePieceSnapshot,
@@ -237,24 +237,25 @@ export class TowerEngine {
     this.rebuildPlatform(this.config.platformType);
 
     // 垂直落地探測與水平側滑探測採用與實際剛體一致的微縮容差，讓 1 格寬縫隙好進且不誤觸發側面落地
+    const maxCells = Math.max(...Object.values(PIECE_CELLS).map(cells => cells.length));
     const exactSize = BLOCK_SIZE - PHYSICS.colliderInset;
-    this.probeExact = Array.from({ length: 4 }, () =>
+    this.probeExact = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, exactSize - 0.6, exactSize, { isStatic: true })
     );
-    this.probeSlide = Array.from({ length: 4 }, () =>
+    this.probeSlide = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, exactSize - 0.8, exactSize - 0.8, { isStatic: true })
     );
     const giantExact = BLOCK_SIZE * MAGIC.giantScale - PHYSICS.colliderInset;
-    this.probeExactGiant = Array.from({ length: 4 }, () =>
+    this.probeExactGiant = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, giantExact - 0.6, giantExact, { isStatic: true })
     );
-    this.probeSlideGiant = Array.from({ length: 4 }, () =>
+    this.probeSlideGiant = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, giantExact - 0.8, giantExact - 0.8, { isStatic: true })
     );
-    this.probeTuck = Array.from({ length: 4 }, () =>
+    this.probeTuck = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, exactSize, exactSize, { isStatic: true })
     );
-    this.probeTuckGiant = Array.from({ length: 4 }, () =>
+    this.probeTuckGiant = Array.from({ length: maxCells }, () =>
       Matter.Bodies.rectangle(0, 0, giantExact, giantExact, { isStatic: true })
     );
     this.islandProbe = Matter.Bodies.rectangle(0, 0, MAGIC.islandWidth, MAGIC.islandHeight, {
@@ -631,7 +632,7 @@ export class TowerEngine {
   }
 
   private spawnNextPiece(asCrown = false): void {
-    const kind = asCrown ? 'I' : this.bag.draw();
+    const kind = asCrown ? 'cap' : this.bag.draw();
     let scale = 1;
     let modifier: PieceModifier | null = null;
     let rotationLocked = false;
@@ -866,8 +867,7 @@ export class TowerEngine {
     const exactAngle = piece.rotationSteps * HALF_PI;
     const bottomY = piece.y + getPieceLocalBounds(piece.kind, exactAngle, piece.scale).maxY;
     const crown = piece.id === this.raceCrownId;
-    const sealed = crown && !isFreeFall &&
-      bottomY <= -this.config.raceTargetMeters * PIXELS_PER_METER + HALF_BLOCK;
+    const sealed = crown && !isFreeFall && this.capAtFinish(piece.x, piece.y, exactAngle);
     if (crown && !sealed) this.raceCrownId = null;
     const colliders = PIECE_COLLIDERS[piece.kind];
     const unit = BLOCK_SIZE * piece.scale;
@@ -1497,15 +1497,24 @@ export class TowerEngine {
     this.cameraFocusY += (this.cameraDesiredY - this.cameraFocusY) * camAlpha;
   }
 
+  /** 平頂沿用半格容差。正向套住塔尖時，允許兩腳跨過終點線。 */
+  private capAtFinish(x: number, y: number, angle: number, body?: Matter.Body): boolean {
+    const limit = -this.config.raceTargetMeters * PIXELS_PER_METER + HALF_BLOCK + 1;
+    const bottom = -getPieceTopY('cap', -y, angle + Math.PI, 1);
+    if (bottom <= limit) return true;
+    const cos = Math.cos(angle);
+    if (cos < 0.9) return false;
+    // 沿拱形蓋中軸確認缺口內有塔身，排除自己的複合剛體。
+    const depth = (limit - y) / cos;
+    if (depth < BLOCK_SIZE * 0.1 || depth > BLOCK_SIZE * 1.1) return false;
+    const point = { x: x - Math.sin(angle) * depth, y: limit };
+    return Matter.Query.point(this.getObstacles(), point).some(hit => hit.id !== body?.id);
+  }
+
   private updateRaceHold(dt: number): void {
     const crown = this.stacked.find(item => item.id === this.raceCrownId);
-    const finishY = -this.config.raceTargetMeters * PIXELS_PER_METER;
     const pose = crown && this.getPieceWorldTransform(crown);
-    // 反轉垂直座標求實際下緣，沿用放置時的半格容差，另留 1px 給剛體接觸。
-    const bottomY = crown && pose
-      ? -getPieceTopY(crown.kind, -pose.y, pose.angle + Math.PI, crown.scale)
-      : Infinity;
-    const slipped = !crown || bottomY > finishY + HALF_BLOCK + 1;
+    const slipped = !crown || !pose || !this.capAtFinish(pose.x, pose.y, pose.angle, crown.body);
     const held = this.raceHoldSeconds ?? 0;
     if (slipped || !crown.stable || this.heightMeters < this.config.raceTargetMeters) {
       // 只有成功的穩定倒數不列入成績，失敗時補回停表時間。
@@ -1638,7 +1647,7 @@ export class TowerEngine {
     obstacles = this.getObstacles()
   ): Matter.Body | null {
     const offsets = getRotatedCellOffsets(kind, angle, scale);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < offsets.length; i++) {
       const part = probes[i];
       Matter.Body.setPosition(part, { x: x + offsets[i].x, y: y + offsets[i].y });
       Matter.Body.setAngle(part, angle);
