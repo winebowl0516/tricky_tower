@@ -372,6 +372,27 @@
             <input id="input-seed" type="text" maxlength="16" placeholder="使用預覽種子" autocomplete="off" spellcheck="false" />
             <button id="btn-roll-seed" class="seed-roll" type="button" aria-label="重抽預覽種子" title="重抽預覽種子">🎲</button>
           </div>
+          <details id="preferences" class="play-guide hidden">
+            <summary>操作與音效設定</summary>
+            <div class="preferences-body">
+              <div class="pace-buttons" role="group" aria-label="左右移動預設">
+                <button type="button" data-pace="slow">精細微調</button>
+                <button type="button" data-pace="normal">標準</button>
+                <button type="button" data-pace="fast">快速橫移</button>
+              </div>
+              <label for="repeat-delay">長按多久開始連移 <output id="delay-label" for="repeat-delay"></output></label>
+              <input id="repeat-delay" type="range" min="60" max="320" step="10" value="100" />
+              <label for="repeat-gap">連移每半格的間隔 <output id="gap-label" for="repeat-gap"></output></label>
+              <input id="repeat-gap" type="range" min="32" max="160" step="2" value="36" />
+              <p>數值越小，移動越快。單點仍移動半格，鍵盤和觸控共用設定。</p>
+              <label for="effect-volume">音效音量 <output id="volume-label" for="effect-volume"></output></label>
+              <input id="effect-volume" type="range" min="0" max="100" step="5" value="100" />
+              <div class="sound-buttons">
+                <button type="button" id="preview-sound">試聽落地聲</button>
+                <button type="button" id="reset-preferences">還原預設</button>
+              </div>
+            </div>
+          </details>
           <details id="play-guide" class="play-guide hidden">
             <summary>操作與疊塔技巧</summary>
             <dl>

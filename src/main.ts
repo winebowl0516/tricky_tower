@@ -166,6 +166,7 @@ const btnFinishPractice = getRequiredEl<HTMLButtonElement>('btn-finish-practice'
 const sharePanel = getRequiredEl<HTMLElement>('share-panel');
 const shareLink = getRequiredEl<HTMLInputElement>('share-link');
 const shareStatus = getRequiredEl<HTMLElement>('share-status');
+const preferences = getRequiredEl<HTMLDetailsElement>('preferences');
 const playGuide = getRequiredEl<HTMLDetailsElement>('play-guide');
 
 // 聯機面板元素
@@ -477,6 +478,7 @@ function applyLowFx(enabled: boolean): void {
 
 function syncPreferenceButtons(): void {
   btnSound.textContent = sound.isEnabled() ? '🔊' : '🔇';
+  syncVolumeControls();
   btnSound.setAttribute('aria-pressed', String(sound.isEnabled()));
   btnGuides.classList.toggle('active', showGuides);
   btnGuides.setAttribute('aria-pressed', String(showGuides));
@@ -609,6 +611,7 @@ function hideAllOverlaySections(): void {
   overlaySeedRow.classList.add('hidden');
   dailyPanel.classList.add('hidden');
   dailyResult.classList.add('hidden');
+  preferences.classList.add('hidden');
   playGuide.classList.add('hidden');
   sharePanel.classList.add('hidden');
   shareLink.value = '';
@@ -863,6 +866,7 @@ function showMenu(): void {
   btnMultiplayer.classList.remove('hidden');
   btnLeaderboard.classList.remove('hidden');
   btnRestart.classList.remove('hidden');
+  preferences.classList.remove('hidden');
   playGuide.classList.remove('hidden');
   if (!DEBUG_MAGIC) {
     updateDailyPanel();
@@ -1059,6 +1063,7 @@ function showMpRoom(room: RoomData): void {
   overlay.classList.remove('hidden');
   overlayBadge.textContent = mp.isHost() ? '👑 你是房主' : '🌐 等待房主開始';
   overlayBadge.className = 'badge';
+  preferences.classList.remove('hidden');
   overlayTitle.textContent = '錦標賽等待室';
   overlaySubtitle.textContent = '每回合第 1 名 +3🏆、第 2 名 +2🏆、第 3 名 +1🏆';
   overlayDesc.classList.add('hidden');
@@ -1154,6 +1159,7 @@ function showSoloPause(): void {
   btnFinishPractice.classList.toggle('hidden', snap.mode !== 'endless');
   btnMenu.classList.remove('hidden');
   btnShare.classList.toggle('hidden', snap.magic.enabled);
+  preferences.classList.remove('hidden');
   playGuide.classList.remove('hidden');
   if (!document.hidden) btnStart.focus({ preventScroll: true });
   syncHud();
@@ -1171,6 +1177,7 @@ function toggleMpMatchMenu(): void {
     overlay.classList.remove('hidden');
     overlayBadge.textContent = `🌐 房號 ${mp.getCurrentRoom()?.code ?? '----'}`;
     overlayBadge.className = 'badge';
+    preferences.classList.remove('hidden');
     const watching = screenState === 'mp-spectating';
     const settling = screenState === 'mp-settling';
     overlayTitle.textContent = settling ? '正在同步結算' : '對戰進行中';
@@ -2409,6 +2416,94 @@ btnPause.addEventListener('click', () => {
 });
 
 btnRestart.addEventListener('click', restartSoloRound);
+
+const delaySlider = getRequiredEl<HTMLInputElement>('repeat-delay');
+const gapSlider = getRequiredEl<HTMLInputElement>('repeat-gap');
+const volumeSlider = getRequiredEl<HTMLInputElement>('effect-volume');
+const previewSound = getRequiredEl<HTMLButtonElement>('preview-sound');
+const paceButtons = preferences.querySelectorAll<HTMLButtonElement>('[data-pace]');
+const paces: Record<string, number[]> = {
+  slow: [190, 86],
+  normal: [CONTROL.dasDelay * 1000, CONTROL.arrInterval * 1000],
+  fast: [60, 32],
+};
+
+function readSlider(slider: HTMLInputElement): number {
+  try {
+    const stored = localStorage.getItem('tricky_tower_' + slider.id);
+    if (stored && Number.isFinite(Number(stored))) slider.value = stored;
+  } catch { /* 無法存取時保留預設值。 */ }
+  return slider.valueAsNumber;
+}
+
+function saveSlider(slider: HTMLInputElement): void {
+  try {
+    localStorage.setItem('tricky_tower_' + slider.id, slider.value);
+  } catch { /* 僅本次生效。 */ }
+}
+
+function syncTiming(): void {
+  const delay = delaySlider.valueAsNumber;
+  const gap = gapSlider.valueAsNumber;
+  input.setRepeatTiming(delay, gap);
+  getRequiredEl('delay-label').textContent = `${delay} 毫秒`;
+  getRequiredEl('gap-label').textContent = `${gap} 毫秒`;
+  for (const button of paceButtons) {
+    const [d, g] = paces[button.dataset.pace!];
+    button.setAttribute('aria-pressed', String(delay === d && gap === g));
+  }
+}
+
+function choosePace(name: string): void {
+  const [delay, gap] = paces[name];
+  delaySlider.value = String(delay);
+  gapSlider.value = String(gap);
+  saveSlider(delaySlider);
+  saveSlider(gapSlider);
+  syncTiming();
+}
+
+function syncVolumeControls(): void {
+  volumeSlider.value = sound.isEnabled() ? String(volumePercent) : '0';
+  getRequiredEl('volume-label').textContent = sound.isEnabled() ? `${volumePercent}%` : '靜音';
+  previewSound.disabled = !sound.isEnabled();
+}
+
+function changeVolume(percent: number): void {
+  // 靜音時保留最後一次非零音量，從工具列重新開啟時沿用。
+  if (percent > 0) {
+    volumePercent = percent;
+    sound.setVolume(percent);
+    volumeSlider.value = String(percent);
+    saveSlider(volumeSlider);
+  }
+  if (sound.isEnabled() !== (percent > 0)) savePreference(STORAGE_SOUND_KEY, sound.toggle());
+  syncPreferenceButtons();
+}
+
+readSlider(delaySlider);
+readSlider(gapSlider);
+syncTiming();
+let volumePercent = readSlider(volumeSlider) || 100;
+sound.setVolume(volumePercent);
+for (const slider of [delaySlider, gapSlider]) {
+  slider.addEventListener('input', () => {
+    syncTiming();
+    saveSlider(slider);
+  });
+}
+for (const button of paceButtons) {
+  button.addEventListener('click', () => choosePace(button.dataset.pace!));
+}
+volumeSlider.addEventListener('input', () => changeVolume(volumeSlider.valueAsNumber));
+previewSound.addEventListener('click', () => sound.playLand(false));
+getRequiredEl('reset-preferences').addEventListener('click', () => {
+  choosePace('normal');
+  changeVolume(100);
+});
+preferences.addEventListener('toggle', () => {
+  if (preferences.open) preferences.scrollIntoView({ block: 'nearest' });
+});
 
 btnSound.addEventListener('click', () => {
   savePreference(STORAGE_SOUND_KEY, sound.toggle());

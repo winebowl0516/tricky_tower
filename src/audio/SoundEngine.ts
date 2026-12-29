@@ -6,7 +6,7 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly lastPlayed = new Map<string, number>();
-  private readonly level = 0.85;
+  private level = 0.85;
 
   private ready(ctx: AudioContext, key: string, gap: number): boolean {
     if (ctx.currentTime - (this.lastPlayed.get(key) ?? -Infinity) < gap) return false;
@@ -22,12 +22,21 @@ export class SoundEngine {
 
   toggle(): boolean {
     this.enabled = !this.enabled;
+    this.applyVolume();
+    return this.enabled;
+  }
+
+  setVolume(percent: number): void {
+    this.level = 0.85 * percent / 100;
+    this.applyVolume();
+  }
+
+  private applyVolume(): void {
     if (this.masterGain && this.ctx) {
       const volume = this.masterGain.gain;
       volume.cancelScheduledValues(this.ctx.currentTime);
       volume.setTargetAtTime(this.enabled ? this.level : 0, this.ctx.currentTime, 0.008);
     }
-    return this.enabled;
   }
 
   private ensureContext(): AudioContext | null {

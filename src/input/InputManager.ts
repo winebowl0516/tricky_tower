@@ -22,8 +22,9 @@ export interface InputCallbacks {
 export class InputManager {
   private readonly held = new Map<string, HeldAction>();
   private activeDir: -1 | 1 | 0 = 0;
-  private dasTimer = 0;
-  private arrTimer = 0;
+  private delay: number = CONTROL.dasDelay;
+  private interval: number = CONTROL.arrInterval;
+  private repeatIn = 0;
   private softDropHeld = false;
 
   constructor(private readonly callbacks: InputCallbacks) {
@@ -31,6 +32,11 @@ export class InputManager {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.clearHeld);
     this.bindTouchButtons();
+  }
+
+  setRepeatTiming(delayMs: number, intervalMs: number): void {
+    this.delay = delayMs / 1000;
+    this.interval = intervalMs / 1000;
   }
 
   /** 每幀更新以處理左右長按連發 */
@@ -41,15 +47,11 @@ export class InputManager {
     }
     if (this.activeDir === 0) return;
 
-    if (this.dasTimer > 0) {
-      this.dasTimer -= dt;
-      if (this.dasTimer > 0) return;
-    } else {
-      this.arrTimer -= dt;
-      if (this.arrTimer > 0) return;
-    }
+    this.repeatIn -= dt;
+    if (this.repeatIn > 1e-9) return;
+    // 保留跨幀的時間差，掉幀時至多補一步，避免一次跳過可塞入的位置。
+    this.repeatIn = Math.max(0, this.repeatIn + this.interval);
     this.callbacks.onMove(this.activeDir);
-    this.arrTimer = CONTROL.arrInterval;
   }
 
   private pressHeld(source: string, action: HeldAction): void {
@@ -72,8 +74,7 @@ export class InputManager {
     this.setSoftDrop(down);
     if (nextDir === this.activeDir) return;
     this.activeDir = nextDir;
-    this.dasTimer = CONTROL.dasDelay;
-    this.arrTimer = 0;
+    this.repeatIn = this.delay;
     if (pressed && nextDir) this.callbacks.onMove(nextDir);
   }
 
@@ -93,7 +94,8 @@ export class InputManager {
     const { code, repeat } = event;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
-        target?.isContentEditable || target?.closest('input, textarea, select')) return;
+        target?.isContentEditable) return;
+    if (target?.closest('input, textarea, select') && !(code === 'Escape' && target.closest('input[type="range"]'))) return;
 
     const confirmKey = code === 'Space' || code === 'Enter';
     if (confirmKey && target?.closest('button, a[href], summary')) return;
