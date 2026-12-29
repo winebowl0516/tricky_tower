@@ -1,3 +1,4 @@
+import { showMedals } from './render/medals';
 import { rankRound } from './net/ranking';
 import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
@@ -1396,7 +1397,7 @@ function showMpResult(room: RoomData): void {
     overlayBadge.textContent = `👑 錦標賽總冠軍 · 共 ${room.roundId} 回合`;
     overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge badge-lose';
     overlayTitle.textContent = isMeTop ? '你奪得總冠軍！' : `${room.championName || '對手'} 奪冠！`;
-    overlaySubtitle.textContent = `率先累積達 ${target} 個獎盃！`;
+    overlaySubtitle.textContent = `率先累積達 ${target} 個獎盃！ · 本輪獎牌`;
   } else {
     overlayBadge.textContent = `🏆 第 ${room.roundId} 回合結算 · 目標 ${target} 盃`;
     overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge';
@@ -1406,44 +1407,11 @@ function showMpResult(room: RoomData): void {
   overlayDesc.classList.add('hidden');
 
   const players = getSortedPlayers(room);
-  const trophies = room.trophies || {};
-  const awarded = room.lastAwarded || {};
-  const order = room.lastRoundOrder || [];
-
-  if (hasChampion) {
-    // 總冠軍結算：依總獎盃數降序
-    players.sort((a, b) => {
-      if (a.uid === room.championId) return -1;
-      if (b.uid === room.championId) return 1;
-      const diff = (trophies[b.uid] ?? 0) - (trophies[a.uid] ?? 0);
-      if (diff !== 0) return diff;
-      return order.indexOf(a.uid) - order.indexOf(b.uid);
-    });
-  } else if (order.length > 0) {
-    // 單回合結算：依本回合官方排名順序
-    players.sort((a, b) => {
-      const ia = order.indexOf(a.uid);
-      const ib = order.indexOf(b.uid);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    });
-  }
-
-  resultRanking.innerHTML = '';
-  players.forEach((p, idx) => {
-    const li = document.createElement('li');
-    const highlight = hasChampion ? p.uid === room.championId : p.uid === room.winnerId;
-    if (highlight) li.classList.add('is-winner');
-    if (p.uid === myUid) li.classList.add('is-me');
-    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
-    const gain = awarded[p.uid] ?? 0;
-    const total = trophies[p.uid] ?? 0;
-    const gainHtml =
-      room.awardedRoundId === room.roundId && gain > 0
-        ? `<span class="trophy-delta">+${gain}</span>`
-        : '';
-    li.innerHTML = `<span>${medal} ${escapeHtml(p.name)}${p.uid === myUid ? '（你）' : ''}</span><span class="pl-meta">${gainHtml}<span>🏆 ${total} / ${target}</span></span>`;
-    resultRanking.appendChild(li);
-  });
+  // 最終回合也保留當輪獎牌，錦標賽總冠軍另列於標題。
+  const order = room.lastRoundOrder ?? [];
+  const position = (id: string) => order.includes(id) ? order.indexOf(id) : 99;
+  players.sort((a, b) => position(a.uid) - position(b.uid));
+  showMedals(resultRanking, room, players, myUid, target);
 
   if (mp.isHost()) {
     btnMpNextRound.classList.remove('hidden');

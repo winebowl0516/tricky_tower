@@ -1118,14 +1118,110 @@ body,
   white-space: nowrap;
 }
 
-.trophy-delta {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(74, 222, 128, 0.24);
-  border: 1px solid rgba(74, 222, 128, 0.65);
-  color: #bbf7d0;
+#result-ranking {
+  max-height: none;
+  overflow: visible;
+  gap: 7px;
+}
+
+#result-ranking li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 54px;
+  gap: 9px;
+  padding: 5px 9px;
+  text-align: left;
+  background: linear-gradient(110deg, #263858, #19263e);
+}
+
+#result-ranking li.is-me {
+  border-color: #69dbff;
+  box-shadow: inset 0 0 18px #38bdf826;
+}
+
+#result-ranking li.is-winner {
+  background: linear-gradient(110deg, #644320, #382d30 60%, #493623);
+  border-color: #ffce67;
+}
+
+.round-medal {
+  width: 48px;
+  filter: drop-shadow(0 3px 3px #050b1880);
+}
+
+.place-number {
+  text-align: center;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.medal-owner, .cup-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.medal-owner strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+}
+
+.medal-owner b {
+  background: #9ae8ff;
+  color: #0c3652;
+  padding: 0 5px;
+  border-radius: 6px;
   font-size: 11px;
-  font-weight: 700;
+}
+
+.cup-progress {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #ffe6a1;
+  white-space: nowrap;
+}
+
+.cup-progress progress {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 7px;
+  appearance: none;
+  border: none;
+  background: #090f21;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.cup-progress progress::-webkit-progress-bar { background: #090f21; }
+.cup-progress progress::-webkit-progress-value { background: linear-gradient(90deg, #ef9427, #ffeb89); }
+.cup-progress progress::-moz-progress-bar { background: #ffce67; }
+
+.medal-gain {
+  text-align: center;
+  font: bold 22px/1.1 Fredoka, sans-serif;
+  color: #ffe08c;
+}
+
+.medal-gain small {
+  display: block;
+  font: 11px/1.6 sans-serif;
+  color: #e2e8f0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #result-ranking li {
+    animation: medal-reveal 320ms ease-out var(--delay) backwards;
+  }
+  .round-medal {
+    animation: medal-reveal 440ms cubic-bezier(.2, 1.55, .45, 1) var(--delay) backwards;
+  }
+}
+
+@keyframes medal-reveal {
+  from { transform: translateY(-7px) scale(.88); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
 }
 
 .mp-error {
