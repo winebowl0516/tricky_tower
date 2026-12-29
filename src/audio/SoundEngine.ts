@@ -1,8 +1,9 @@
 /**
  * 輕量 Web Audio API 程式合成音效引擎。
- * 無需額外下載音檔，適合純靜態部署於 GitHub Pages。
+ * 操作聲即時合成，招牌歡呼使用預載的短音檔。
  */
 export class SoundEngine {
+  private cheer: Promise<AudioBuffer | null> | null = null;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly lastPlayed = new Map<string, number>();
@@ -59,6 +60,11 @@ export class SoundEngine {
       gain.connect(comp);
       comp.connect(this.ctx.destination);
       this.masterGain = gain;
+      const context = this.ctx;
+      this.cheer = fetch(new URL('./hoo-chee.wav', import.meta.url))
+        .then(response => response.arrayBuffer())
+        .then(bytes => context.decodeAudioData(bytes))
+        .catch(() => null);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -68,6 +74,24 @@ export class SoundEngine {
 
   private out(ctx: AudioContext): AudioNode {
     return this.masterGain ?? ctx.destination;
+  }
+
+  /** 側塞短促俏皮，封頂稍微拉長，讓起音避開落地聲。 */
+  playCheer(sealed: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.cheer) return;
+    const start = ctx.currentTime + (sealed ? 0.09 : 0.045);
+    void this.cheer.then(buffer => {
+      if (!buffer || !this.enabled || ctx.currentTime > start + 0.15) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = sealed ? 0.94 : 1.08;
+      const gain = ctx.createGain();
+      gain.gain.value = sealed ? 0.39 : 0.31;
+      source.connect(gain);
+      gain.connect(this.out(ctx));
+      source.start(Math.max(start, ctx.currentTime));
+    });
   }
 
   playMove(): void {

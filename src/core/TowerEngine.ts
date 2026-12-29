@@ -994,6 +994,7 @@ export class TowerEngine {
         kind: piece.kind,
         hard: piece.isHardDropping,
         fallSpeed: currentFallSpeed,
+        sealed,
         tucked: !!piece.tuckEnd && piece.rotationSteps === piece.tuckEnd.rotation &&
           Math.abs(piece.x - piece.tuckEnd.x) < 1 && Math.abs(piece.y - piece.tuckEnd.y) <= CONTROL.tuckVerticalReachPx,
         modifier: piece.modifier,

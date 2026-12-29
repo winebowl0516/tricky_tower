@@ -349,7 +349,8 @@ const engine = new TowerEngine(
   {
     onMove: () => sound.playMove(),
     onRotate: () => sound.playRotate(),
-    onLand: ({ x, y, hard, modifier, fallSpeed, tucked }) => {
+    onLand: ({ x, y, hard, modifier, fallSpeed, tucked, sealed }) => {
+      if (sealed || tucked) sound.playCheer(sealed);
       if (tucked && eligibleForAchievements()) announceAchievements(recordTuck());
       if (modifier === 'rock') {
         sound.playRockSlam();

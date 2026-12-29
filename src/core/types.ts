@@ -248,6 +248,7 @@ export interface TowerEvents {
     hard: boolean;
     fallSpeed: number;
     tucked: boolean;
+    sealed: boolean;
     modifier?: PieceModifier | null;
   }) => void;
   onSplash?: (x: number) => void;
