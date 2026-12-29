@@ -344,14 +344,17 @@ export class TowerEngine {
     const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-    const startX = piece.targetX;
+    const grounded = piece.lockTimer > 0;
+    const startX = grounded ? piece.x : piece.targetX;
     const desired = Math.max(minCenterX, Math.min(maxCenterX, startX + dir * HALF_BLOCK));
 
     if (Math.abs(desired - startX) < 0.01) return;
 
     // 細分掃描：能移多少就移多少（讓 8px / 16px 的微縫也能貼進去）
     let bestX = startX;
-    const steps = piece.lockTimer > 0 ? Math.ceil(Math.abs(desired - startX)) : 10;
+    const steps = grounded ? Math.ceil(Math.abs(desired - startX)) : 10;
+    const seekGap = grounded && !this.canSinkIntoGap(piece, startX, piece.y, piece.rotationSteps);
+    let entryX: number | null = null;
     let blockedBody: Matter.Body | null = null;
     for (let i = 1; i <= steps; i++) {
       const testX = startX + ((desired - startX) * i) / steps;
@@ -361,10 +364,23 @@ export class TowerEngine {
         break;
       }
       bestX = testX;
+      // 前方也有側壁才協助對準，讓普通的移出平台邊緣維持原本的手感。
+      if (seekGap && this.canSinkIntoGap(piece, testX, piece.y, piece.rotationSteps) &&
+          this.wouldCollide(
+            piece.kind, testX + dir * CONTROL.tuckKickMaxPx, piece.y + CONTROL.tuckEntryDepthPx,
+            piece.rotationSteps, true, piece.scale
+          )) {
+        entryX = testX;
+        break;
+      }
     }
 
     if (Math.abs(bestX - startX) > 0.2) {
       piece.targetX = bestX;
+      if (entryX !== null) {
+        // 這段水平路徑已逐像素驗證，先對準缺口，再由正常下落接手。
+        piece.x = piece.prevX = entryX;
+      }
       this.tryRefreshLockDelay();
       this.events.onMove?.();
     } else if (blockedBody && !blockedBody.isStatic && piece.nudgeCooldown <= 0) {
@@ -403,7 +419,9 @@ export class TowerEngine {
     }
     xKickOffsets.push(...[-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map((v) => v * HALF_BLOCK * kickScale));
     const yKickOffsets = grounded ? [0, -3, -6, -9, -12] : [0, -6, -12];
+    let placement: { x: number; y: number } | null = null;
 
+    search:
     for (const ky of yKickOffsets) {
       for (const kx of xKickOffsets) {
         const testX = piece.x + kx;
@@ -411,27 +429,38 @@ export class TowerEngine {
         if (testX < minCenterX || testX > maxCenterX) {
           continue;
         }
-        if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) {
-          // 踢牆的位移與旋轉一起生效，避免在原地用新角度穿進旁邊的方塊。
-          if (grounded || kx !== 0 || ky !== 0) {
-            piece.x = piece.prevX = testX;
-            piece.y = piece.prevY = testY;
-            piece.angle = piece.prevAngle = nextAngle;
-          }
-          piece.rotationSteps = nextRot;
-          const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot, piece.scale);
-          const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
-          // 旋入窄縫後留在實際找到的位置，避免重新對齊半格時把方塊拉出缺口。
-          piece.targetX = grounded || this.wouldCollide(piece.kind, clampedAligned, testY, nextRot, true, piece.scale)
-            ? testX
-            : clampedAligned;
-          this.tryRefreshLockDelay();
-          if (!ignoreLock) this.events.onRotate?.();
-          return true;
+        if (this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) continue;
+
+        placement ??= { x: testX, y: testY };
+        if (!grounded) break search;
+        if (ky === 0 && Math.abs(kx) <= CONTROL.tuckKickMaxPx * kickScale &&
+            this.canSinkIntoGap(piece, testX, testY, nextRot)) {
+          placement = { x: testX, y: testY };
+          break search;
         }
+        // 離開同高度的小幅探測後，保留最早找到的正常旋轉位置。
+        if (ky !== 0 || Math.abs(kx) > CONTROL.tuckKickMaxPx * kickScale) break search;
       }
     }
-    return false;
+    if (!placement) return false;
+
+    const { x, y } = placement;
+    // 踢牆的位移與旋轉一起生效，避免在原地用新角度穿進旁邊的方塊。
+    if (grounded || x !== piece.x || y !== piece.y) {
+      piece.x = piece.prevX = x;
+      piece.y = piece.prevY = y;
+      piece.angle = piece.prevAngle = nextAngle;
+    }
+    piece.rotationSteps = nextRot;
+    const aligned = this.alignToHalfGrid(x, piece.kind, nextRot, piece.scale);
+    const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
+    // 旋入窄縫後保留實際位置，避免對齊半格時把方塊拉出缺口。
+    piece.targetX = grounded || this.wouldCollide(piece.kind, clampedAligned, y, nextRot, true, piece.scale)
+      ? x
+      : clampedAligned;
+    this.tryRefreshLockDelay();
+    if (!ignoreLock) this.events.onRotate?.();
+    return true;
   }
 
   setSoftDrop(held: boolean): void {
@@ -1246,6 +1275,17 @@ export class TowerEngine {
       }
     }
     return null;
+  }
+
+  private canSinkIntoGap(piece: ActivePieceState, x: number, y: number, rotationSteps: number): boolean {
+    const depth = CONTROL.tuckEntryDepthPx;
+    const steps = Math.ceil(depth / CONTROL.maxCollisionStep);
+    for (let i = 1; i <= steps; i++) {
+      if (this.wouldCollide(piece.kind, x, y + (depth * i) / steps, rotationSteps, false, piece.scale)) {
+        return false;
+      }
+    }
+    return !this.wouldCollide(piece.kind, x, y + depth, rotationSteps, true, piece.scale);
   }
 
   private evaluateTower(dt: number): void {
