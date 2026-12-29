@@ -622,7 +622,7 @@ function updateModeSelectorUi(): void {
       records.puzzleBestBlocks > 0
         ? `🏆 最多放置：${records.puzzleBestBlocks} 塊`
         : '最多放置：尚無紀錄';
-    overlayDesc.textContent = `雷射線從 ${RULES.puzzleStartMeters}m 緩降，靠近塔頂時會停。每掉一塊，線立刻下降 ${RULES.puzzleDropPenaltyMeters}m。放好的新方塊超線就結算，比比誰在線下塞得更多。`;
+    overlayDesc.textContent = `雷射線從 ${RULES.puzzleStartMeters}m 緩降。每掉一塊，線立刻下降最多 ${RULES.puzzleDropPenaltyMeters}m，降到塔頂就停。放好的新方塊超線就結算，比比誰在線下塞得更多。`;
   } else {
     modeRecord.textContent =
       records.endlessBestMeters > 0
@@ -1707,7 +1707,7 @@ function syncHud(): void {
       performance.now() < puzzleDropNoticeUntil) {
     hazardBanner.classList.remove('hidden');
     hazardBanner.classList.add('is-active');
-    hazardBanner.textContent = `⚠️ 方塊掉落 · 雷射線每塊下降 ${RULES.puzzleDropPenaltyMeters}m`;
+    hazardBanner.textContent = `⚠️ 方塊掉落 · 雷射線最多下降 ${RULES.puzzleDropPenaltyMeters}m／塊`;
   } else if (screenState === 'playing' && h.kind && h.phase !== 'none') {
     const isActive = h.phase === 'active';
     hazardBanner.classList.toggle('is-active', isActive);

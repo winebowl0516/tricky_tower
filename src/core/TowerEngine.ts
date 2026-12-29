@@ -402,8 +402,13 @@ export class TowerEngine {
           continue;
         }
         if (!this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) {
+          // 踢牆的位移與旋轉一起生效，避免在原地用新角度穿進旁邊的方塊。
+          if (kx !== 0 || ky !== 0) {
+            piece.x = piece.prevX = testX;
+            piece.y = piece.prevY = testY;
+            piece.angle = piece.prevAngle = nextRot * HALF_PI;
+          }
           piece.rotationSteps = nextRot;
-          piece.y = testY;
           const aligned = this.alignToHalfGrid(testX, piece.kind, nextRot, piece.scale);
           const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
           const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
@@ -797,10 +802,13 @@ export class TowerEngine {
 
   private releaseActivePiece(isFreeFall: boolean, currentFallSpeed: number): void {
     if (!this.active) return;
-    if (!isFreeFall) {
-      this.depenetrateActivePiece();
-    }
+    const pushed = this.depenetrateActivePiece(true);
     const piece = this.active;
+    if (pushed) {
+      // 重新從安全位置下探，避免在推出後的空中位置鎖定或把重疊交給剛體求解器。
+      piece.lockTimer = 0;
+      return;
+    }
     const exactAngle = piece.rotationSteps * HALF_PI;
     const colliders = PIECE_COLLIDERS[piece.kind];
     const unit = BLOCK_SIZE * piece.scale;
@@ -1151,13 +1159,13 @@ export class TowerEngine {
     }
   }
 
-  /** 若空中 Kinematic 方塊與動態方塊發生實質嵌入（depth > 2.5px），沿上方推出至安全位置 */
-  private depenetrateActivePiece(): boolean {
+  /** 沿上方推出嵌入的空中方塊。轉成剛體前加嚴上下接觸，仍保留極薄的側滑容差。 */
+  private depenetrateActivePiece(forRelease = false): boolean {
     if (!this.active) return false;
     const piece = this.active;
     let pushed = false;
     for (let i = 0; i < 24; i++) {
-      if (!this.hasDeepOverlap(piece.kind, piece.x, piece.y, piece.rotationSteps, piece.scale, 2.5)) {
+      if (!this.hasDeepOverlap(piece.kind, piece.x, piece.y, piece.rotationSteps, piece.scale, forRelease)) {
         break;
       }
       piece.y -= 2;
@@ -1176,24 +1184,15 @@ export class TowerEngine {
     y: number,
     rotationSteps: number,
     scale: number,
-    minDepth: number
+    forRelease: boolean
   ): boolean {
     const angle = rotationSteps * HALF_PI;
-    const offsets = getRotatedCellOffsets(kind, angle, scale);
-    const obstacles = this.getObstacles();
-    const probes = scale > 1.5 ? this.probeSlideGiant : this.probeSlide;
-    for (let i = 0; i < 4; i++) {
-      const part = probes[i];
-      Matter.Body.setPosition(part, { x: x + offsets[i].x, y: y + offsets[i].y });
-      Matter.Body.setAngle(part, angle);
-      const hits = Matter.Query.collides(part, obstacles);
-      for (const hit of hits) {
-        if (hit.depth > minDepth) {
-          return true;
-        }
-      }
-    }
-    return false;
+    const probes = scale > 1.5 ? this.probeExactGiant : this.probeExact;
+    return this.findProbeCollision(kind, x, y, angle, scale, probes, (hit) =>
+      forRelease
+        ? hit.depth > (Math.abs(hit.normal.y) > 0.35 ? 0.5 : 2.2)
+        : hit.depth > 2.5
+    ) !== null;
   }
 
   private tryRefreshLockDelay(): void {
@@ -1351,7 +1350,6 @@ export class TowerEngine {
   }
 
   private updatePuzzleLaser(dt: number, dropped: number): void {
-    this.puzzleLaserMeters = Math.max(0, this.puzzleLaserMeters - dropped * RULES.puzzleDropPenaltyMeters);
     const laserY = -this.puzzleLaserMeters * PIXELS_PER_METER;
     let highestTopY = 0;
     let placementCrossed = false;
@@ -1371,12 +1369,13 @@ export class TowerEngine {
 
     if (placementCrossed) {
       this.finishRound('lost', 'puzzle_laser');
-    } else if (dropped === 0) {
-      // 自然下降只填補仍有餘裕的空間。掉落懲罰降下去的線不會回升。
-      const clearanceHeight = -highestTopY / PIXELS_PER_METER + RULES.puzzleLaserClearanceMeters;
-      const descent = Math.min(RULES.puzzleDropRate * dt, Math.max(0, this.puzzleLaserMeters - clearanceHeight));
-      this.puzzleLaserMeters -= descent;
+      return;
     }
+
+    // 線只會降到塔頂，塔變高時也不會推著線往上跑。
+    const towerTopMeters = -highestTopY / PIXELS_PER_METER;
+    const requestedDescent = dropped > 0 ? dropped * RULES.puzzleDropPenaltyMeters : RULES.puzzleDropRate * dt;
+    this.puzzleLaserMeters -= Math.min(requestedDescent, Math.max(0, this.puzzleLaserMeters - towerTopMeters));
   }
 
   private getPuzzlePieceTopY(item: StackedPiece): number {
@@ -1445,8 +1444,6 @@ export class TowerEngine {
     scale = 1
   ): Matter.Body | null {
     const angle = rotationSteps * HALF_PI;
-    const offsets = getRotatedCellOffsets(kind, angle, scale);
-    const obstacles = this.getObstacles();
     const isGiant = scale > 1.5;
     const probes = useSlideTolerance
       ? isGiant
@@ -1456,19 +1453,36 @@ export class TowerEngine {
         ? this.probeExactGiant
         : this.probeExact;
 
+    return this.findProbeCollision(kind, x, y, angle, scale, probes, (hit) =>
+      // 垂直落地只忽略極薄的純左右擦邊。
+      useSlideTolerance || Math.abs(hit.normal.y) > 0.35 || hit.depth > 2.2
+    );
+  }
+
+  private findProbeCollision(
+    kind: PieceKind,
+    x: number,
+    y: number,
+    angle: number,
+    scale: number,
+    probes: Matter.Body[],
+    blocks: (hit: Matter.Collision) => boolean
+  ): Matter.Body | null {
+    const offsets = getRotatedCellOffsets(kind, angle, scale);
+    const obstacles = this.getObstacles();
     for (let i = 0; i < 4; i++) {
       const part = probes[i];
       Matter.Body.setPosition(part, { x: x + offsets[i].x, y: y + offsets[i].y });
       Matter.Body.setAngle(part, angle);
-      const hits = Matter.Query.collides(part, obstacles);
-      for (const hit of hits) {
-        const other = hit.bodyA === part || hit.bodyA.parent === part ? hit.bodyB : hit.bodyA;
-        if (useSlideTolerance) {
-          return other;
-        }
-        // 僅忽略極薄（<= 2.2px）的純左右擦邊；只要是上下接觸或已實質嵌入（depth > 2.2px）一律判定碰撞
-        if (Math.abs(hit.normal.y) > 0.35 || hit.depth > 2.2) {
-          return other;
+      for (const body of obstacles) {
+        if (!Matter.Bounds.overlaps(part.bounds, body.bounds)) continue;
+        // 複合剛體的第一個接觸面可能只是擦邊，還要檢查其他部件有沒有擋住下落。
+        const start = body.parts.length === 1 ? 0 : 1;
+        for (let j = start; j < body.parts.length; j++) {
+          const obstacle = body.parts[j];
+          if (!Matter.Bounds.overlaps(part.bounds, obstacle.bounds)) continue;
+          const hit = Matter.Collision.collides(part, obstacle);
+          if (hit && blocks(hit)) return body;
         }
       }
     }

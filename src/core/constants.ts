@@ -183,8 +183,6 @@ export const RULES = {
   puzzleDropRate: 0.12,
   /** 每掉落一塊，雷射線立刻下降的高度（公尺） */
   puzzleDropPenaltyMeters: 1,
-  /** 雷射線自然下降時與方塊頂端保留的最小距離（公尺） */
-  puzzleLaserClearanceMeters: 0.5,
 } as const;
 
 /** 地圖環境干擾參數 */
