@@ -94,6 +94,8 @@ interface ActivePieceState {
   tuckContact: { y: number; timeLeft: number; targets?: { x: number; y: number }[] } | null;
   /** 正沿已確認的側向入口移動。 */
   tuckTravel: boolean;
+  /** 完整走完側塞路徑時的位置，落地後才認列。 */
+  tuckEnd?: { x: number; y: number; rotation: number };
   /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
   nudgeCooldown: number;
   modifier: PieceModifier | null;
@@ -364,6 +366,7 @@ export class TowerEngine {
       piece.y = piece.prevY = entrance.y;
       piece.angle = piece.prevAngle = piece.rotationSteps * HALF_PI;
       piece.tuckContact = null;
+      piece.tuckEnd = undefined;
       piece.tuckTravel = true;
       this.events.onMove?.();
       return;
@@ -996,6 +999,8 @@ export class TowerEngine {
         kind: piece.kind,
         hard: piece.isHardDropping,
         fallSpeed: currentFallSpeed,
+        tucked: !!piece.tuckEnd && piece.rotationSteps === piece.tuckEnd.rotation &&
+          Math.abs(piece.x - piece.tuckEnd.x) < 1 && Math.abs(piece.y - piece.tuckEnd.y) <= CONTROL.tuckVerticalReachPx,
         modifier: piece.modifier,
       });
     }
@@ -1373,6 +1378,9 @@ export class TowerEngine {
         hit => hit.depth > 0.001, obstacles)
     );
     if (clear) piece.x = nextX;
+    if (clear && advance >= Math.abs(distance)) {
+      piece.tuckEnd = { x: piece.x, y: piece.y, rotation: piece.rotationSteps };
+    }
     if (!clear || advance >= Math.abs(distance)) {
       piece.targetX = piece.x;
       piece.tuckTravel = false;

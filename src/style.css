@@ -2133,3 +2133,65 @@ input:focus-visible {
 #career-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 6px; padding-block: 9px; }
 #career-panel dd { text-align: right; white-space: pre-line; color: #ffe4a4; }
 #career-panel p { margin-top: 12px; font-size: 12px; line-height: 1.55; }
+
+.milestones {
+  display: grid;
+  gap: 6px;
+}
+.milestones .milestone {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 9px;
+  border-radius: 12px;
+  padding: 9px;
+  background: #ffffff09;
+  border: 1px solid #ffffff16;
+}
+.milestone > span {
+  text-align: center;
+  font-size: 22px;
+  filter: grayscale(1);
+  opacity: .65;
+}
+.milestone strong { color: #f1f5f9; }
+.milestone small { display: block; line-height: 1.5; font-size: 12px; }
+.milestone b { font-size: 11px; white-space: nowrap; }
+.milestone progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: #7dd3fc;
+  margin-top: 5px;
+}
+.milestones .earned {
+  background: linear-gradient(110deg, #f8be4326, #f8be4309);
+  border-color: #ffcf685c;
+}
+.earned strong, .earned b { color: #ffdf88; }
+.earned > span { filter: none; opacity: 1; }
+#achievement-toast {
+  position: absolute;
+  z-index: 32;
+  pointer-events: none;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 28px);
+  text-align: center;
+  border-radius: 16px;
+  background: linear-gradient(110deg, #403527, #202941);
+  box-shadow: 0 6px 24px #10172850;
+  color: #ffe293;
+  border: 1px solid #ffd469a1;
+  font-weight: 700;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #app:not(.low-fx) #achievement-toast { animation: unlock-in .28s ease-out; }
+}
+@keyframes unlock-in {
+  from { opacity: 0; transform: translate(-50%, -10px); }
+}

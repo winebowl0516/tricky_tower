@@ -1,4 +1,4 @@
-import { countMatch, countSolo, renderCareer } from './career';
+import { countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
 import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
@@ -317,12 +317,34 @@ const mp = new MultiplayerManager({
   },
 });
 
+const achievementToast = getRequiredEl<HTMLElement>('achievement-toast');
+let achievementTimer: number | undefined;
+const announcements = new Set<string>();
+
+function announceAchievements(names: string[]): void {
+  if (!names.length) return;
+  for (const name of names) announcements.add(name);
+  achievementToast.textContent = '成就解鎖　' + [...announcements].join(' · ');
+  achievementToast.classList.remove('hidden');
+  window.clearTimeout(achievementTimer);
+  achievementTimer = window.setTimeout(() => {
+    announcements.clear();
+    achievementToast.classList.add('hidden');
+  }, 2800);
+}
+
+function eligibleForAchievements(): boolean {
+  const room = mp.getCurrentRoom();
+  return !DEBUG_MAGIC && (!room || (room.initialPlayers ?? Object.keys(room.players ?? {}).length) >= 2);
+}
+
 const engine = new TowerEngine(
   undefined,
   {
     onMove: () => sound.playMove(),
     onRotate: () => sound.playRotate(),
-    onLand: ({ x, y, hard, modifier, fallSpeed }) => {
+    onLand: ({ x, y, hard, modifier, fallSpeed, tucked }) => {
+      if (tucked && eligibleForAchievements()) announceAchievements(recordTuck());
       if (modifier === 'rock') {
         sound.playRockSlam();
         renderer.emitLandingDust(x, y, CONTROL.hardDropSpeed);
@@ -889,7 +911,7 @@ function showCareer(): void {
   hideAllOverlaySections();
   overlayBadge.textContent = '本機紀錄';
   overlayBadge.className = 'badge';
-  overlayTitle.textContent = '我的戰績';
+  overlayTitle.textContent = '戰績與成就';
   overlaySubtitle.textContent = '紀錄保存在這台裝置的瀏覽器';
   overlayDesc.classList.add('hidden');
   btnMpBackMenu.classList.remove('hidden');
@@ -1364,7 +1386,10 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   }
 
   // 單人模式結算
-  if (!DEBUG_MAGIC) countSolo(snap.mode);
+  if (!DEBUG_MAGIC) {
+    countSolo(snap.mode);
+    announceAchievements(recordPerformance(snap));
+  }
   screenState = 'result';
   input.clearHeld();
   btnPause.textContent = '⏸️';
@@ -1515,7 +1540,10 @@ function showMpResult(room: RoomData): void {
   const myUid = mp.getUid();
   const target = room.targetTrophies ?? DEFAULT_TARGET_TROPHIES;
   const hasChampion = Boolean(room.championId);
-  if (myUid && !DEBUG_MAGIC) countMatch(room, myUid);
+  if (myUid && eligibleForAchievements() && room.lastRoundOrder?.includes(myUid)) {
+    announceAchievements(countMatch(room, myUid));
+    announceAchievements(recordPerformance(finishedLocalSnapshot ?? engine.getSnapshot(1)));
+  }
   const isMeTop = hasChampion ? room.championId === myUid : room.winnerId === myUid;
 
   if (!wasResult) {
