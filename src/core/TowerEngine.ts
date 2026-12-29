@@ -89,7 +89,7 @@ interface ActivePieceState {
   angle: number;
   isHardDropping: boolean;
   /** 接觸側邊有缺口的台面時，僅等待塞入指令。 */
-  tuckContact: { y: number; timeLeft: number } | null;
+  tuckContact: { y: number; timeLeft: number; targets?: { x: number; y: number }[] } | null;
   /** 正沿已確認的側向入口移動。 */
   tuckTravel: boolean;
   /** 推擠冷卻（秒），避免同一幀連續施加過大推力 */
@@ -554,7 +554,9 @@ export class TowerEngine {
         angle: interpAngle,
         rotationSteps: this.active.rotationSteps,
         isHardDropping: this.active.isHardDropping,
-        canTuck: Boolean(this.active.tuckContact && this.active.tuckContact.timeLeft > 0),
+        canTuck: Boolean(this.active.tuckContact?.targets?.length && this.active.tuckContact.timeLeft > 0),
+        tuckTargets: this.active.tuckContact?.targets,
+        tuckRemaining: (this.active.tuckContact?.timeLeft ?? 0) / CONTROL.tuckInputWindow,
         crown: this.active.id === this.raceCrownId,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
         modifier: this.active.modifier,
@@ -713,7 +715,12 @@ export class TowerEngine {
       const supported = !this.depenetrateActivePiece() &&
         this.wouldCollide(piece.kind, piece.x, piece.y + 1, piece.rotationSteps, false, piece.scale);
       if (supported && !piece.isHardDropping) {
-        contact.timeLeft = Math.max(0, contact.timeLeft - dt);
+        const previous = contact.timeLeft;
+        contact.timeLeft = Math.max(0, previous - dt);
+        // 塔仍可能移動，短暫等待期間定期更新提示，按鍵時仍會重新檢查整條路徑。
+        if (contact.timeLeft > 0 && Math.ceil(previous * 10) !== Math.ceil(contact.timeLeft * 10)) {
+          contact.targets = this.tuckTargets(piece);
+        }
         if (contact.timeLeft === 0) this.releaseActivePiece(false, fallSpeed);
         return;
       }
@@ -775,9 +782,10 @@ export class TowerEngine {
         }
         piece.y = low;
 
-        if (!piece.isHardDropping && !piece.tuckContact && this.hasNearbyTuckEntrance(piece)) {
+        const targets = !piece.isHardDropping && !piece.tuckContact ? this.tuckTargets(piece) : [];
+        if (targets.length) {
           piece.targetX = piece.x;
-          piece.tuckContact = { y: piece.y, timeLeft: CONTROL.tuckInputWindow };
+          piece.tuckContact = { y: piece.y, timeLeft: CONTROL.tuckInputWindow, targets };
         } else {
           this.releaseActivePiece(false, fallSpeed);
         }
@@ -972,6 +980,7 @@ export class TowerEngine {
         y: bottomY,
         kind: piece.kind,
         hard: piece.isHardDropping,
+        fallSpeed: currentFallSpeed,
         modifier: piece.modifier,
       });
     }
@@ -1240,10 +1249,12 @@ export class TowerEngine {
     Matter.Body.setVelocity(root, { x: nextVx, y: root.velocity.y });
   }
 
-  private hasNearbyTuckEntrance(piece: ActivePieceState): boolean {
+  private tuckTargets(piece: ActivePieceState): { x: number; y: number }[] {
     const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
-    return this.findTuckEntrance(piece, -1, -PLAYFIELD_HALF_WIDTH - bounds.minX) !== null ||
-      this.findTuckEntrance(piece, 1, PLAYFIELD_HALF_WIDTH - bounds.maxX) !== null;
+    return [
+      this.findTuckEntrance(piece, -1, -PLAYFIELD_HALF_WIDTH - bounds.minX),
+      this.findTuckEntrance(piece, 1, PLAYFIELD_HALF_WIDTH - bounds.maxX),
+    ].filter(target => target !== null);
   }
 
   private findTuckEntrance(piece: ActivePieceState, dir: -1 | 1, limit: number): { x: number; y: number } | null {
@@ -1628,44 +1639,46 @@ export class TowerEngine {
     return this.findCollision(kind, x, y, rotationSteps, useSlideTolerance, scale) !== null;
   }
 
-  /** 粗略估算空中方塊直落時的落點 Y 座標（給輔助虛線使用） */
-  private computeProjectedLandingY(
-    piece: ActivePieceState,
-    x: number,
-    y: number
-  ): number | null {
-    const angle = piece.rotationSteps * HALF_PI;
-    const bounds = getPieceLocalBounds(piece.kind, angle, piece.scale);
-    const left = x + bounds.minX + 1;
-    const right = x + bounds.maxX - 1;
-    const bottom = y + bounds.maxY;
-
-    let landingY: number | null = null;
-
-    // 檢查所有底座與浮島區塊（雙島中間空隙會自然穿透，階梯兩側會精準停在各自高度）
-    const staticSurfaces: Matter.Body[] = [
-      ...this.platformBodies,
-      ...this.islands.map((isl) => isl.body),
-    ];
-    for (const plat of staticSurfaces) {
-      const b = plat.bounds;
-      if (right > b.min.x && left < b.max.x && b.min.y >= bottom - 2) {
-        if (landingY === null || b.min.y < landingY) {
-          landingY = b.min.y;
+  /** 逐格檢查垂直路徑與各碰撞盒邊線的交點，回傳預估落地時方塊的最下緣。 */
+  private computeProjectedLandingY(piece: ActivePieceState, x: number, y: number): number | null {
+    const cells = getRotatedCellOffsets(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
+    const half = BLOCK_SIZE * piece.scale / 2;
+    // 垂直探測盒的橫向內縮也跟著方塊旋轉。
+    const insetHalf = half - PHYSICS.colliderInset / 2;
+    const sideways = piece.rotationSteps % 2 !== 0;
+    const halfHeight = insetHalf - (sideways ? 0.3 : 0);
+    const halfWidth = insetHalf - (sideways ? 0 : 0.3);
+    const obstacles = this.getObstacles();
+    let distance = Infinity;
+    let bottom = -Infinity;
+    for (const cell of cells) {
+      const left = x + cell.x - halfWidth;
+      const right = x + cell.x + halfWidth;
+      const base = y + cell.y + halfHeight;
+      bottom = Math.max(bottom, base);
+      for (const body of obstacles) {
+        if (body.bounds.max.x <= left || body.bounds.min.x >= right ||
+            body.bounds.max.y < base || body.bounds.min.y >= base + distance) continue;
+        // 複合剛體的第一項是整體外框，不能把內部空隙當成實心。
+        for (let i = body.parts.length > 1 ? 1 : 0; i < body.parts.length; i++) {
+          const part = body.parts[i];
+          if (part.bounds.max.x <= left || part.bounds.min.x >= right) continue;
+          const points = part.vertices;
+          let top = Infinity;
+          for (let k = 0; k < points.length; k++) {
+            const a = points[k];
+            const b = points[(k + 1) % points.length];
+            if (a.x >= left && a.x <= right) top = Math.min(top, a.y);
+            if (a.x === b.x) continue;
+            const slope = (b.y - a.y) / (b.x - a.x);
+            if ((a.x < left) !== (b.x < left)) top = Math.min(top, a.y + (left - a.x) * slope);
+            if ((a.x > right) !== (b.x > right)) top = Math.min(top, a.y + (right - a.x) * slope);
+          }
+          if (top >= base - 0.5) distance = Math.min(distance, Math.max(0, top - base));
         }
       }
     }
-
-    for (const item of this.stacked) {
-      const b = item.body.bounds;
-      if (right > b.min.x && left < b.max.x && b.min.y >= bottom - 4) {
-        if (landingY === null || b.min.y < landingY) {
-          landingY = b.min.y;
-        }
-      }
-    }
-
-    return landingY;
+    return Number.isFinite(distance) ? bottom + distance + half - halfHeight : null;
   }
 
   // ==================== 黑白魔法系統 ====================

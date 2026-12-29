@@ -1,5 +1,6 @@
 import {
   BLOCK_SIZE,
+  CONTROL,
   HALF_BLOCK,
   MAGIC,
   MODIFIER_PALETTES,
@@ -131,27 +132,25 @@ export class TowerRenderer {
   }
 
   /** 在方塊落地處噴出柔和石粉粒子 */
-  emitLandingDust(x: number, y: number, hard: boolean): void {
-    const count = this.lowFx ? (hard ? 5 : 2) : hard ? 16 : 8;
+  emitLandingDust(x: number, y: number, fallSpeed: number): void {
+    const strength = Math.sqrt(clamp01((fallSpeed - CONTROL.normalFallSpeed) /
+      (CONTROL.hardDropSpeed - CONTROL.normalFallSpeed)));
+    const count = Math.round((this.lowFx ? 2 : 6) * (1 + strength * 2));
     for (let i = 0; i < count; i++) {
-      const angle = Math.PI + (Math.random() - 0.5) * Math.PI * 0.9;
-      const speed = (hard ? 75 : 42) + Math.random() * (hard ? 110 : 55);
+      const side = i % 2 === 0 ? -1 : 1;
+      const speed = (36 + 82 * strength) * (0.65 + Math.random());
       this.particles.push({
-        x: x + (Math.random() - 0.5) * BLOCK_SIZE * 1.4,
+        x: x + side * Math.random() * BLOCK_SIZE * 0.55,
         y: y - 2,
-        vx: Math.cos(angle) * speed * 1.3,
-        vy: Math.sin(angle) * speed * 0.45 - 12,
-        size: (hard ? 4 : 3) + Math.random() * 4.5,
+        vx: side * speed,
+        vy: -speed * (0.18 + Math.random() * 0.5),
+        size: 2 + strength * 1.5 + Math.random() * 3,
         life: 0,
-        maxLife: 0.35 + Math.random() * 0.3,
-        color: hard ? 'rgba(255, 250, 235, 0.9)' : 'rgba(241, 245, 249, 0.78)',
+        maxLife: 0.24 + strength * 0.14 + Math.random() * 0.2,
+        color: strength > 0.8 ? 'rgba(255, 239, 191, 0.92)' : 'rgba(241, 245, 249, 0.78)',
       });
     }
-    if (hard) {
-      this.shakeIntensity = Math.min(6, this.shakeIntensity + 4.2);
-    } else {
-      this.shakeIntensity = Math.min(2.5, this.shakeIntensity + 1.2);
-    }
+    this.triggerShake(0.5 + strength * 3.7);
   }
 
   /** 方塊掉出平台時產生微弱警示波紋粒子 */
@@ -361,6 +360,10 @@ export class TowerRenderer {
         snapshot.active.modifier === 'vine',
         snapshot.active.crown ? CROWN_STONE : undefined
       );
+    }
+
+    if (!ending && !isCompact && options.showGuides && snapshot.active?.canTuck) {
+      this.drawTuckHints(ctx, snapshot.active);
     }
 
     // 10. 世界空間地圖干擾（閃電預警／劈落、以及精準遮住第 2~4 層的局部濃霧）
@@ -906,6 +909,56 @@ export class TowerRenderer {
     ctx.restore();
   }
 
+  private drawFootprint(
+    ctx: CanvasRenderingContext2D, active: NonNullable<TowerSnapshot['active']>,
+    x: number, y: number, tuck: boolean
+  ): void {
+    const unit = BLOCK_SIZE * (active.scale ?? 1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(active.rotationSteps * Math.PI / 2);
+    ctx.setLineDash([]);
+    ctx.fillStyle = tuck ? '#ffcd4045' : '#25579228';
+    for (const cell of PIECE_CELLS[active.kind]) {
+      const px = (cell.x - 0.5) * unit + 2;
+      const py = (cell.y - 0.5) * unit + 2;
+      ctx.fillRect(px, py, unit - 4, unit - 4);
+      ctx.strokeStyle = '#0e28476b';
+      ctx.lineWidth = tuck ? 4 : 3;
+      ctx.strokeRect(px, py, unit - 4, unit - 4);
+      ctx.strokeStyle = tuck ? '#ffe380' : '#ddfaffda';
+      ctx.lineWidth = tuck ? 2.5 : 1.5;
+      ctx.strokeRect(px, py, unit - 4, unit - 4);
+    }
+    ctx.restore();
+  }
+
+  private drawTuckHints(ctx: CanvasRenderingContext2D, active: NonNullable<TowerSnapshot['active']>): void {
+    const bounds = getPieceLocalBounds(active.kind, active.rotationSteps * Math.PI / 2, active.scale);
+    for (const target of active.tuckTargets ?? []) {
+      this.drawFootprint(ctx, active, target.x, target.y, true);
+      const right = target.x > active.x;
+      ctx.save();
+      ctx.translate(active.x + (right ? bounds.maxX : bounds.minX), active.y + bounds.minY - 21);
+      ctx.fillStyle = '#14213dec';
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffdb64';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (active.tuckRemaining ?? 0));
+      ctx.stroke();
+      ctx.scale(right ? 1 : -1, 1);
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-7, 0); ctx.lineTo(7, 0);
+      ctx.moveTo(1, -6); ctx.lineTo(7, 0); ctx.lineTo(1, 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   private drawActiveGuides(
     ctx: CanvasRenderingContext2D,
     active: NonNullable<TowerSnapshot['active']>,
@@ -921,6 +974,10 @@ export class TowerRenderer {
 
     ctx.save();
     ctx.globalAlpha = Math.max(0.15, ghostAlpha);
+
+    if (!active.canTuck && active.projectedLandingY !== null && endY - bounds.maxY > active.y + 5) {
+      this.drawFootprint(ctx, active, active.x, endY - bounds.maxY, false);
+    }
 
     // 只有確認旁邊有窄縫、正在等待塞入指令時，落點輔助線才轉為暖黃。
     const beamGrad = ctx.createLinearGradient(0, startY, 0, endY);

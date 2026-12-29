@@ -5,6 +5,7 @@ import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
 import { challengeParams, getDailyChallenge, normalizeSeed, parseChallenge, type ChallengeConfig } from './core/challenge';
 import {
+  CONTROL,
   DARK_SPELL_META,
   FIXED_DT,
   LIGHT_SPELL_META,
@@ -312,15 +313,15 @@ const engine = new TowerEngine(
   {
     onMove: () => sound.playMove(),
     onRotate: () => sound.playRotate(),
-    onLand: ({ x, y, hard, modifier }) => {
+    onLand: ({ x, y, hard, modifier, fallSpeed }) => {
       if (modifier === 'rock') {
         sound.playRockSlam();
-        renderer.emitLandingDust(x, y, true);
+        renderer.emitLandingDust(x, y, CONTROL.hardDropSpeed);
         renderer.emitMagicBurst(x, y - 6, 'rgba(251, 191, 36, 0.9)', 24);
         renderer.triggerShake(7.5);
       } else {
         sound.playLand(hard);
-        renderer.emitLandingDust(x, y, hard);
+        renderer.emitLandingDust(x, y, fallSpeed);
       }
     },
     onDrop: ({ x }) => {

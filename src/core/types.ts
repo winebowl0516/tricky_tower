@@ -166,6 +166,8 @@ export interface ActivePieceSnapshot {
   isHardDropping: boolean;
   /** 接觸台面後，旁邊有可用方向鍵塞入的缺口。 */
   canTuck?: boolean;
+  tuckTargets?: readonly { x: number; y: number }[];
+  tuckRemaining?: number;
   crown?: boolean;
   /** 預計最先碰到的下方 Y 座標（用於繪製落點輔助線，null 表示下方無阻擋） */
   projectedLandingY: number | null;
@@ -242,6 +244,7 @@ export interface TowerEvents {
     y: number;
     kind: PieceKind;
     hard: boolean;
+    fallSpeed: number;
     modifier?: PieceModifier | null;
   }) => void;
   onDrop?: (info: { x: number; kind: PieceKind }) => void;
