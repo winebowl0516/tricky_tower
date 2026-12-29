@@ -21,9 +21,8 @@ import type {
   TowerSnapshot,
   VineLinkSnapshot,
 } from '../core/types';
-import { createRoundScene, getCountedPieces, type RoundScene } from './roundScene';
+import { createRoundScene, getCountedPieces, pieceCountTime, type RoundScene } from './roundScene';
 
-const SCORED_STONE = { base: '#22d3ee', light: '#cffafe', dark: '#0e7490', border: '#155e75', accent: '#ecfeff' };
 const CROWN_STONE = { base: '#ecac42', light: '#fff0b7', dark: '#a45923', border: '#6e3919', accent: '#fef3c7' };
 
 interface Particle {
@@ -329,7 +328,7 @@ export class TowerRenderer {
     if (snapshot.mode === 'race' && !ending) {
       this.drawRaceFinishLine(ctx, snapshot);
     } else if (snapshot.mode === 'puzzle') {
-      this.drawPuzzleLaserLine(ctx, snapshot, isCompact);
+      this.drawPuzzleLaserLine(ctx, snapshot, isCompact, Boolean(ending));
     }
 
     const isHolding = snapshot.mode === 'race' && snapshot.raceHoldSeconds > 0;
@@ -362,6 +361,7 @@ export class TowerRenderer {
         ctx.restore();
       }
       const tallyIndex = ending?.scene.pieceOrder.get(piece.id);
+      const tallying = ending?.scene.mode === 'puzzle';
       const scored = tallyIndex !== undefined && tallyIndex < counted;
       this.drawTetromino(
         ctx,
@@ -369,17 +369,21 @@ export class TowerRenderer {
         piece.x,
         piece.y,
         piece.angle,
-        1,
+        tallying && !scored ? (tallyIndex === undefined ? 0.33 : 0.66) : 1,
         !piece.stable,
         false,
         effectiveLowFx,
-        scored ? null : piece.modifier ?? null,
+        piece.modifier ?? null,
         piece.scale ?? 1,
         false,
         false,
-        !scored && Boolean(piece.vineWrapped || piece.modifier === 'vine'),
-        scored ? SCORED_STONE : piece.crown ? CROWN_STONE : undefined
+        Boolean(piece.vineWrapped || piece.modifier === 'vine'),
+        piece.crown ? CROWN_STONE : undefined
       );
+      if (scored && ending) {
+        const age = ending.elapsed - pieceCountTime(ending.scene, tallyIndex);
+        this.drawCountHighlight(ctx, piece, age, effectiveLowFx);
+      }
     }
 
     // 8.5 白魔法「藤蔓」交錯攀附連線
@@ -453,6 +457,46 @@ export class TowerRenderer {
       }
     }
 
+    ctx.restore();
+  }
+
+  /** 只描整塊的外緣，讓同一塊內的磚縫保留原色。 */
+  private drawCountHighlight(ctx: CanvasRenderingContext2D, piece: PieceSnapshot, age: number, lowFx: boolean): void {
+    const cells = PIECE_CELLS[piece.kind];
+    const unit = BLOCK_SIZE * (piece.scale ?? 1);
+    const glow = clamp01(1 - age / 0.38);
+    ctx.save();
+    ctx.translate(piece.x, piece.y);
+    ctx.rotate(piece.angle);
+    ctx.scale(unit, unit);
+    ctx.beginPath();
+    for (const { x, y } of cells) ctx.rect(x - 0.5, y - 0.5, 1, 1);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255, 211, 119, 0.10)';
+    ctx.fill();
+    if (!lowFx && glow > 0) {
+      const x = 3.5 - 7 * glow;
+      const gleam = ctx.createLinearGradient(x - 0.9, -0.32, x + 0.9, 0.32);
+      gleam.addColorStop(0, 'rgba(255,255,220,0)');
+      gleam.addColorStop(0.5, 'rgba(255,254,217,0.72)');
+      gleam.addColorStop(1, 'rgba(255,255,220,0)');
+      ctx.fillStyle = gleam;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    for (const { x, y } of cells) {
+      for (const [dx, dy] of [[0,-1], [1,0], [0,1], [-1,0]]) {
+        if (cells.some(c => c.x === x + dx && c.y === y + dy)) continue;
+        const mx = x + dx * 0.5;
+        const my = y + dy * 0.5;
+        ctx.moveTo(mx - dy * 0.5, my + dx * 0.5);
+        ctx.lineTo(mx + dy * 0.5, my - dx * 0.5);
+      }
+    }
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 0.105 + 0.09 * glow;
+    ctx.strokeStyle = `rgba(255, 226, 139, ${0.7 + glow * 0.3})`;
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -903,7 +947,8 @@ export class TowerRenderer {
   private drawPuzzleLaserLine(
     ctx: CanvasRenderingContext2D,
     snapshot: TowerSnapshot,
-    isCompact: boolean
+    isCompact: boolean,
+    tallying: boolean
   ): void {
     const laserY = -snapshot.puzzleLaserMeters * PIXELS_PER_METER;
     const left = -PLATFORM_HALF_WIDTH - 150;
@@ -912,7 +957,7 @@ export class TowerRenderer {
     const clearance = snapshot.puzzleLaserMeters - snapshot.heightMeters;
     const isDanger = clearance <= 2.2;
     const pulseSpeed = isDanger ? 14 : 4;
-    const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * pulseSpeed);
+    const pulse = tallying ? 0.6 : 0.72 + 0.28 * Math.sin(this.elapsed * pulseSpeed);
 
     ctx.save();
 
@@ -966,6 +1011,8 @@ export class TowerRenderer {
       ctx.closePath();
       ctx.fill();
 
+    }
+    if (!isCompact && !tallying) {
       // 左側即時高度標籤
       ctx.fillStyle = isDanger ? '#fecdd3' : '#fda4af';
       ctx.font = '700 14px "Fredoka", "Noto Sans TC", sans-serif';
@@ -1083,7 +1130,7 @@ export class TowerRenderer {
     rotationLocked = false,
     dizzy = false,
     vineWrapped = false,
-    paletteOverride?: typeof SCORED_STONE
+    paletteOverride?: typeof CROWN_STONE
   ): void {
     // 藤蔓保留原方塊石磚配色再纏繞常春藤貼圖，其餘詞綴使用專屬配色
     const palette =

@@ -1496,15 +1496,15 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     overlayBadge.className = 'badge badge-lose';
     overlayTitle.textContent = '挑戰結束！';
     overlayDesc.textContent = isNewRecord
-      ? `太神啦！你成功塞進 ${snap.puzzleScore} 塊，創下益智模式新紀錄！`
+      ? `新紀錄！這次在線下放進了 ${snap.puzzleScore} 塊。`
       : '往低處橫向填滿，能在線下放進更多方塊。';
 
-    res1Label.textContent = '有效格數';
-    res1Val.textContent = `${snap.puzzleScore * 4} 格`;
-    overlaySubtitle.textContent = `新放的方塊超過雷射線 · 有效 ${snap.puzzleScore} 塊`;
-    res2Label.textContent = '撐過時間';
+    res1Label.textContent = '有效方塊';
+    res1Val.textContent = `${snap.puzzleScore} 塊`;
+    overlaySubtitle.textContent = '最後放下的方塊超過雷射線，未計入成績';
+    res2Label.textContent = '遊戲時間';
     res2Val.textContent = formatTime(snap.elapsedSeconds);
-    res3Label.textContent = '死亡線高度';
+    res3Label.textContent = '雷射線高度';
     res3Val.textContent = `${snap.puzzleLaserMeters.toFixed(1)}m`;
   } else {
     overlayBadge.textContent = '❤️ 生存模式 · 結束';
@@ -2645,9 +2645,9 @@ function loop(now: number): void {
     const elapsed = animating && !reducedMotion ? Math.min(scene.duration, Math.max(0, progress)) : scene.duration;
     if (viewing) {
       const counted = getCountedPieces(scene, elapsed);
-      const label = ceremony ? `本輪冠軍 · ${ceremony.name}` : scene.mode === 'puzzle' ? '已計入的格數'
+      const label = ceremony ? `本輪冠軍 · ${ceremony.name}` : scene.mode === 'puzzle' ? '已計入的方塊'
         : scene.mode === 'survival' ? '本局最高高度' : '競速塔頂';
-      const value = scene.mode === 'puzzle' ? `${scene.cellTotals[counted]} 格`
+      const value = scene.mode === 'puzzle' ? `${counted} 塊`
         : scene.mode === 'survival' ? `${snapshot.bestHeightMeters.toFixed(1)} m`
         : ceremony ? `封頂 · ${snapshot.bestHeightMeters.toFixed(1)} m` : '封頂完成';
       if (roundSceneLabel.textContent !== label) roundSceneLabel.textContent = label;

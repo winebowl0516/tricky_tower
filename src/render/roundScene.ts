@@ -1,5 +1,5 @@
 import { BLOCK_SIZE, PIXELS_PER_METER } from '../core/constants';
-import { getPieceLocalBounds, getPieceTopY, PIECE_CELLS } from '../core/pieces';
+import { getPieceLocalBounds, getPieceTopY } from '../core/pieces';
 import type { PieceSnapshot, TowerSnapshot } from '../core/types';
 
 interface ViewBounds {
@@ -14,7 +14,6 @@ export interface RoundScene {
   bounds: ViewBounds;
   duration: number;
   pieceOrder: ReadonlyMap<number, number>;
-  cellTotals: readonly number[];
   countStep: number;
 }
 
@@ -56,8 +55,7 @@ export function createRoundScene(snapshot: TowerSnapshot, shared = false): Round
   }
 
   const pieceOrder = new Map<number, number>();
-  const cellTotals = [0];
-  const scene: RoundScene = { mode, bounds, duration: 1.65, pieceOrder, cellTotals, countStep: 0 };
+  const scene: RoundScene = { mode, bounds, duration: 1.65, pieceOrder, countStep: 0 };
   if (mode === 'race') {
     bounds.top -= BLOCK_SIZE;
     scene.duration = snapshot.raceHoldRequired;
@@ -71,7 +69,6 @@ export function createRoundScene(snapshot: TowerSnapshot, shared = false): Round
     safePieces.sort((a, b) => a.id - b.id);
     for (const piece of safePieces) {
       pieceOrder.set(piece.id, pieceOrder.size);
-      cellTotals.push(cellTotals[cellTotals.length - 1] + PIECE_CELLS[piece.kind].length);
     }
     scene.countStep = Math.min(0.24, 3.2 / Math.max(1, pieceOrder.size));
     scene.duration = 1.15 + pieceOrder.size * scene.countStep;
@@ -80,7 +77,15 @@ export function createRoundScene(snapshot: TowerSnapshot, shared = false): Round
   return scene;
 }
 
+const COUNT_DELAY = 0.48;
+
+/** 同步數字與掃光的開始時間，每個有效方塊只計一次。 */
+export function pieceCountTime(scene: RoundScene, index: number): number {
+  return COUNT_DELAY + (index + 1) * scene.countStep;
+}
+
 export function getCountedPieces(scene: RoundScene, elapsed: number): number {
   if (scene.countStep === 0) return 0;
-  return Math.max(0, Math.min(scene.pieceOrder.size, Math.floor((elapsed - 0.48) / scene.countStep)));
+  const count = Math.floor((elapsed - COUNT_DELAY + 1e-9) / scene.countStep);
+  return Math.max(0, Math.min(scene.pieceOrder.size, count));
 }
