@@ -822,7 +822,7 @@ export class TowerRenderer {
       ctx.font = '700 13px "Fredoka", "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`封頂完成 · ${leftSec}s 後結算`, 0, barY - 4);
+      ctx.fillText(`穩住塔頂 · 剩餘 ${leftSec}s`, 0, barY - 4);
     }
 
     ctx.restore();

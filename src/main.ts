@@ -646,7 +646,7 @@ function updateModeSelectorUi(): void {
   if (selectedMode === 'race') {
     const best = records.raceBestSeconds[String(selectedRaceTarget)];
     modeRecord.textContent = best !== undefined ? `🏆 最佳通關：${formatTime(best)}` : '最佳通關：尚無紀錄';
-    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，再親手把金色封頂方塊放到塔頂。`;
+    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，放上金色封頂方塊後連續穩住 ${RULES.raceHoldSeconds} 秒。`;
   } else if (selectedMode === 'survival') {
     modeRecord.textContent =
       records.survivalBestMeters > 0
@@ -1703,7 +1703,7 @@ function syncOpponents(room: RoomData): void {
       view.pillEl.classList.remove('hidden');
     } else if (room.mode === 'race' && compact.rh > 0) {
       const left = Math.max(0, RULES.raceHoldSeconds - compact.rh).toFixed(1);
-      view.pillEl.textContent = `封頂完成 · ${left}s`;
+      view.pillEl.textContent = `穩住塔頂 · ${left}s`;
       view.pillEl.classList.remove('hidden');
     } else if (room.mode === 'race' && ((compact.a?.[4] ?? 0) & COMPACT_CROWN_FLAG) !== 0) {
       view.pillEl.textContent = '準備封頂';
@@ -1883,9 +1883,11 @@ function syncHud(): void {
 
   // 益智模式用同一個提示位置顯示掉落懲罰。
   const h = snap.hazard;
-  if (screenState === 'playing' && snap.mode === 'race' &&
-      (snap.raceHoldSeconds > 0 || (snap.active?.crown && h.phase === 'none'))) {
-    const hint = snap.raceHoldSeconds > 0 ? '🏁 封頂完成' : '🏁 把金色方塊放到塔頂';
+  const checkingCrown = snap.mode === 'race' && !snap.active && snap.stacked.some(piece => piece.crown);
+  if (screenState === 'playing' && (checkingCrown || (snap.active?.crown && h.phase === 'none'))) {
+    const hint = snap.raceHoldSeconds > 0
+      ? `🏁 穩住塔頂 · 還有 ${(Math.ceil((snap.raceHoldRequired - snap.raceHoldSeconds) * 10 - 1e-9) / 10).toFixed(1)} 秒`
+      : checkingCrown ? '🏁 等待塔頂穩定' : '🏁 把金色方塊放到塔頂';
     if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
     hazardBanner.classList.remove('hidden', 'is-active');
   } else if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&

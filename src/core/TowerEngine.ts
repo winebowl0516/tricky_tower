@@ -491,12 +491,12 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 進行中才計時與更新地圖干擾。封頂後仍推進物理，但停表並停止干擾。
+    // 1. 封頂後仍推進物理，暫停干擾並由穩定判定處理計時。
     if (this.status === 'playing') {
       if (!this.isRaceHolding()) {
-        this.elapsedSeconds += dt;
         this.updateHazards(dt);
         this.updateActivePiece(dt);
+        if (!this.isRaceHolding()) this.elapsedSeconds += dt;
       } else {
         this.softDropHeld = false;
       }
@@ -1421,19 +1421,10 @@ export class TowerEngine {
       }
     }
 
-    // 競速達標後發放封頂方塊，實際放好後才開始觀賞倒數。
+    // 封頂後仍逐步檢查高度與穩定度，不能靠其他高處方塊代替滑落的封頂塊。
     if (this.status === 'playing' && this.config.mode === 'race') {
       if (this.raceHoldSeconds !== null) {
-        this.raceHoldSeconds += dt;
-        const secondsLeft = Math.ceil(Math.max(0, RULES.raceHoldSeconds - this.raceHoldSeconds));
-        if (secondsLeft > 0 && secondsLeft !== this.lastHoldTickSec) {
-          this.lastHoldTickSec = secondsLeft;
-          this.events.onHoldTick?.(secondsLeft);
-        }
-        if (this.raceHoldSeconds + 1e-9 >= RULES.raceHoldSeconds) {
-          this.raceHoldSeconds = RULES.raceHoldSeconds;
-          this.finishRound('won', 'race_win');
-        }
+        this.updateRaceHold(dt);
       } else if (this.raceCrownId === null && this.heightMeters >= this.config.raceTargetMeters) {
         this.spawnNextPiece(true);
       }
@@ -1464,6 +1455,39 @@ export class TowerEngine {
     const followRate = this.cameraDesiredY < this.cameraFocusY ? 2.6 : 1.6;
     const camAlpha = 1 - Math.exp(-followRate * dt);
     this.cameraFocusY += (this.cameraDesiredY - this.cameraFocusY) * camAlpha;
+  }
+
+  private updateRaceHold(dt: number): void {
+    const crown = this.stacked.find(item => item.id === this.raceCrownId);
+    const finishY = -this.config.raceTargetMeters * PIXELS_PER_METER;
+    const pose = crown && this.getPieceWorldTransform(crown);
+    // 反轉垂直座標求實際下緣，沿用放置時的半格容差，另留 1px 給剛體接觸。
+    const bottomY = crown && pose
+      ? -getPieceTopY(crown.kind, -pose.y, pose.angle + Math.PI, crown.scale)
+      : Infinity;
+    const slipped = !crown || bottomY > finishY + HALF_BLOCK + 1;
+    const held = this.raceHoldSeconds ?? 0;
+    if (slipped || !crown.stable || this.heightMeters < this.config.raceTargetMeters) {
+      // 只有成功的穩定倒數不列入成績，失敗時補回停表時間。
+      this.elapsedSeconds += held + dt;
+      this.lastHoldTickSec = -1;
+      this.raceHoldSeconds = slipped ? null : 0;
+      if (slipped) this.raceCrownId = null;
+      return;
+    }
+
+    this.raceHoldSeconds = held + dt;
+    const remaining = RULES.raceHoldSeconds - this.raceHoldSeconds;
+    if (remaining <= 1e-9) {
+      this.raceHoldSeconds = RULES.raceHoldSeconds;
+      this.finishRound('won', 'race_win');
+      return;
+    }
+    const secondsLeft = Math.ceil(remaining - 1e-9);
+    if (secondsLeft !== this.lastHoldTickSec) {
+      this.lastHoldTickSec = secondsLeft;
+      this.events.onHoldTick?.(secondsLeft);
+    }
   }
 
   private updatePuzzleLaser(dt: number, dropped: number): void {
