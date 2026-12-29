@@ -6,7 +6,9 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly lastPlayed = new Map<string, number>();
-  private level = 0.85;
+  /** 壓縮前提高約 6 dB，讓輕聲操作更清楚，重擊仍由壓縮器控制。 */
+  private static readonly fullVolume = 1.7;
+  private level: number = SoundEngine.fullVolume;
 
   private ready(ctx: AudioContext, key: string, gap: number): boolean {
     if (ctx.currentTime - (this.lastPlayed.get(key) ?? -Infinity) < gap) return false;
@@ -27,7 +29,7 @@ export class SoundEngine {
   }
 
   setVolume(percent: number): void {
-    this.level = 0.85 * percent / 100;
+    this.level = SoundEngine.fullVolume * percent / 100;
     this.applyVolume();
   }
 
