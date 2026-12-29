@@ -1725,7 +1725,7 @@ export class TowerEngine {
     let fxY = this.active ? this.active.y : this.highestStableY;
 
     if (spell === 'destroy') {
-      if (!this.active) return null;
+      if (!this.active || this.active.id === this.raceCrownId) return null;
       this.active = null;
       this.spawnTimer = CONTROL.spawnDelay;
     } else if (spell === 'vine' || spell === 'rock') {

@@ -163,6 +163,7 @@
             <div id="auth-user" class="auth-row hidden">
               <div class="auth-profile">
                 <img id="auth-avatar" class="auth-avatar" alt="玩家頭像" referrerpolicy="no-referrer" />
+                <strong id="owner-title" class="hidden" style="color:#ffe4a4;font-size:12px;white-space:nowrap">👑 開發者</strong>
                 <span id="auth-name" class="auth-name">玩家</span>
               </div>
               <button id="btn-google-logout" class="btn-logout" type="button">登出</button>
@@ -379,6 +380,12 @@
           <details id="preferences" class="play-guide hidden">
             <summary>操作與音效設定</summary>
             <div class="preferences-body">
+              <div id="owner-tools" class="hidden">
+                <div class="pace-buttons">
+                  <button type="button" id="owner-magic" aria-pressed="false">單人無限魔法 · 關閉</button>
+                </div>
+                <p>開局即充滿，施法後自動補滿。B 重抽、E 白魔法、C 黑魔法對自己施放。開啟時不計戰績與排名。</p>
+              </div>
               <div class="pace-buttons" role="group" aria-label="左右移動預設">
                 <button type="button" data-pace="slow">精細微調</button>
                 <button type="button" data-pace="normal">標準</button>

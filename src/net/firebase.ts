@@ -9,7 +9,7 @@ import {
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
-import { getDatabase } from 'firebase/database';
+import { getDatabase, onValue, ref } from 'firebase/database';
 
 /**
  * Firebase Web 應用程式設定（前端公開設定，安全性由 Realtime Database Rules 與登入驗證保護）。
@@ -75,4 +75,13 @@ export function ensureSignedIn(): Promise<User> {
       });
   }
   return signInPromise;
+}
+
+
+/** 專屬設定由資料庫規則比對已驗證信箱，未授權或離線時不授予新權限。 */
+export function watchOwner(user: User, change: (enabled: boolean) => void): Unsubscribe {
+  return onValue(ref(db, 'ownerAccess'), snapshot => {
+    change(auth.currentUser?.uid === user.uid && user.emailVerified && !!user.email &&
+      snapshot.child('email').val() === user.email);
+  }, () => change(false));
 }

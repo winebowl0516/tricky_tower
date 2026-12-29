@@ -47,6 +47,12 @@ function save(data: Career): void {
   try { localStorage.setItem(storageKey, JSON.stringify(data)); } catch { memoryOnly = true; }
 }
 
+// 開發者解鎖只影響呈現及外觀選擇，保留真實成就進度。
+let allUnlocked = false;
+export function setDeveloperUnlocks(enabled: boolean): void {
+  allUnlocked = enabled;
+}
+
 const milestones = [
   ['cleanRace', '🏁', '零失誤封頂', '競速零掉塊，穩住 3 秒後封頂', 1],
   ['tuck', '🧩', '極限塞塊', '從側面塞入缺口並在裡面落地', 1],
@@ -82,10 +88,10 @@ export function recordPerformance(snap: TowerSnapshot): string[] {
 }
 
 function renderMilestones(panel: HTMLElement, stats: Career): void {
-  const count = milestones.filter(([key, , , , goal]) => stats[key] >= goal).length;
+  const count = allUnlocked ? milestones.length : milestones.filter(([key, , , , goal]) => stats[key] >= goal).length;
   panel.innerHTML = `<h3>成就收藏 <small>已解鎖 ${count} / ${milestones.length}</small></h3>` +
     milestones.map(([key, icon, name, rule, goal]) => {
-      const done = stats[key] >= goal;
+      const done = allUnlocked || stats[key] >= goal;
       return `<div class="milestone ${done ? 'earned' : ''}">
         <span aria-hidden="true">${icon}</span>
         <div><strong>${name}</strong><small>${rule}</small>
@@ -165,7 +171,7 @@ export function skinRequirements() {
   const stats = read();
   function requirement(key: typeof milestones[number][0]): string {
     const [, , title, , goal] = milestones.find(row => row[0] === key)!;
-    return stats[key] >= goal ? '' : title;
+    return allUnlocked || stats[key] >= goal ? '' : title;
   }
   return {
     classic: '', wood: requirement('tuck'), ice: requirement('puzzleBlocks'),

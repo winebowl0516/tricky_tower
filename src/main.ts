@@ -3,7 +3,7 @@ import { CloudSave } from './net/cloudSave';
 import type { SavedRecords } from './net/profile';
 import { loadSkin, saveGuestSkin, showSkins } from './render/skinPicker';
 import { spellFlight } from './render/spellFlight';
-import { guestCareer, countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
+import { setDeveloperUnlocks, guestCareer, countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
 import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
@@ -37,6 +37,7 @@ import {
   onAuthChange,
   signInWithGoogle,
   signOutUser,
+  watchOwner,
 } from './net/firebase';
 import {
   fetchLeaderboard,
@@ -307,6 +308,28 @@ let currentBoard: BaseBoardId = 'race_15';
 let currentBoardHazard: HazardLevel = 'normal';
 let currentBoardPlatform: PlatformType = 'normal';
 let currentAuthUid: string | null = null;
+let stopOwner: (() => void) | undefined;
+let developer = false;
+let unlimited = false;
+const magicToggle = getRequiredEl<HTMLButtonElement>('owner-magic');
+
+function syncOwnerTools(): void {
+  getRequiredEl('owner-title').classList.toggle('hidden', !developer);
+  getRequiredEl('owner-tools').classList.toggle('hidden', !developer);
+  magicToggle.setAttribute('aria-pressed', String(unlimited));
+  magicToggle.textContent = '單人無限魔法 · ' + (unlimited ? '開啟' : '關閉');
+  if (screenState === 'menu') {
+    dailyPanel.classList.toggle('hidden', unlimited || DEBUG_MAGIC);
+    btnStart.textContent = unlimited ? '開始練習（無限魔法）' : '開始練習';
+  }
+}
+
+magicToggle.addEventListener('click', () => {
+  if (!developer || screenState !== 'menu' || mp.isInRoom()) return;
+  unlimited = !unlimited;
+  syncOwnerTools();
+  previewSelectedMode();
+});
 
 const mp = new MultiplayerManager({
   getSkin: () => renderer.skin,
@@ -337,7 +360,8 @@ function announceAchievements(names: string[]): void {
 
 function eligibleForAchievements(): boolean {
   const room = mp.getCurrentRoom();
-  return !DEBUG_MAGIC && (!room || (room.initialPlayers ?? Object.keys(room.players ?? {}).length) >= 2);
+  if (DEBUG_MAGIC) return false;
+  return room ? (room.initialPlayers ?? Object.keys(room.players ?? {}).length) >= 2 : !engine.getConfig().magicEnabled;
 }
 
 const engine = new TowerEngine(
@@ -368,6 +392,7 @@ const engine = new TowerEngine(
     onNewBest: (heightMeters) => {
       if (!mp.isInRoom()) {
         const cfg = engine.getConfig();
+        if (cfg.magicEnabled) return;
         if (cfg.mode === 'endless' && heightMeters > records.endlessBestMeters) {
           records.endlessBestMeters = heightMeters;
           brokeRecordThisRound = true;
@@ -811,6 +836,7 @@ function showMagicBanner(text: string, variant: 'light' | 'dark'): void {
 function handleCastLight(): void {
   if (screenState !== 'playing' || mpMenuOpenDuringMatch) return;
   const cast = engine.castLightSpell();
+  if (cast && unlimited && !mp.isInRoom()) engine.grantDebugMagic();
   if (cast && mp.isInRoom()) {
     mp.publishSnapshot(engine.getSnapshot(1), true);
   }
@@ -864,11 +890,12 @@ function handleCastDark(): void {
   }
 
   // 單人 ?debugMagic=1 測試模式：黑魔法直接套用在自己身上方便試手感
-  if (DEBUG_MAGIC) {
+  if (DEBUG_MAGIC || unlimited) {
     const spell = engine.castDarkSpell();
     if (!spell) return;
     sound.playSpellCall(true);
     engine.receiveDarkSpell(spell);
+    if (unlimited) engine.grantDebugMagic();
     sound.playDarkSpellHit();
     renderer.triggerShake(4.5);
     const meta = DARK_SPELL_META[spell];
@@ -916,7 +943,8 @@ function showMenu(): void {
   btnRestart.classList.remove('hidden');
   preferences.classList.remove('hidden');
   playGuide.classList.remove('hidden');
-  if (!DEBUG_MAGIC) {
+  syncOwnerTools();
+  if (!DEBUG_MAGIC && !unlimited) {
     updateDailyPanel();
     dailyPanel.classList.remove('hidden');
   }
@@ -1434,7 +1462,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   }
 
   // 單人模式結算
-  if (!DEBUG_MAGIC) {
+  if (!snap.magic.enabled) {
     countSolo(snap.mode);
     announceAchievements(recordPerformance(snap));
   }
@@ -1446,14 +1474,14 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   if (status === 'won' && snap.mode === 'race') {
     const key = String(snap.raceTargetMeters);
     const prev = records.raceBestSeconds[key];
-    if (prev === undefined || snap.elapsedSeconds < prev) {
+    if (!snap.magic.enabled && (prev === undefined || snap.elapsedSeconds < prev)) {
       records.raceBestSeconds[key] = snap.elapsedSeconds;
       saveRecords(records);
       isNewRecord = true;
     }
     sound.playVictory();
   } else if (status === 'lost' && snap.mode === 'survival') {
-    if (snap.bestHeightMeters > records.survivalBestMeters) {
+    if (!snap.magic.enabled && snap.bestHeightMeters > records.survivalBestMeters) {
       records.survivalBestMeters = snap.bestHeightMeters;
       brokeRecordThisRound = true;
       saveRecords(records);
@@ -1461,7 +1489,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     isNewRecord = brokeRecordThisRound && snap.bestHeightMeters > 0;
     sound.playGameOver();
   } else if (status === 'lost' && snap.mode === 'puzzle') {
-    if (snap.puzzleScore > records.puzzleBestBlocks) {
+    if (!snap.magic.enabled && snap.puzzleScore > records.puzzleBestBlocks) {
       records.puzzleBestBlocks = snap.puzzleScore;
       saveRecords(records);
       isNewRecord = true;
@@ -1483,7 +1511,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   btnMenu.classList.remove('hidden');
   btnShare.classList.toggle('hidden', snap.magic.enabled);
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
-  updateDailyResult(snap);
+  if (!snap.magic.enabled) updateDailyResult(snap);
 
   if (scorePayload) {
     void submitScore(
@@ -1886,7 +1914,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     && config.hazardLevel === daily.config.hazardLevel
     && (config.mode !== 'race' || config.raceTargetMeters === daily.config.raceTargetMeters);
   if (useNewRandomSeed || screenState === 'menu' || !activeDailyDate) {
-    activeDailyDate = !DEBUG_MAGIC && matchesDaily ? daily.date : null;
+    activeDailyDate = !DEBUG_MAGIC && !unlimited && matchesDaily ? daily.date : null;
   }
   engine.reset(nextSeed, {
     mode: config.mode,
@@ -1894,8 +1922,9 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     maxLives: RULES.survivalLives,
     hazardLevel: config.hazardLevel,
     platformType: config.platformType,
-    magicEnabled: DEBUG_MAGIC,
+    magicEnabled: DEBUG_MAGIC || unlimited,
   });
+  if (unlimited) engine.grantDebugMagic();
   lastNextKind = null;
   brokeRecordThisRound = false;
   accumulator = 0;
@@ -2149,7 +2178,7 @@ function previewSelectedMode(rerollSeed = false): void {
     maxLives: RULES.survivalLives,
     hazardLevel: selectedMode === 'puzzle' ? 'off' : selectedHazard,
     platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
-    magicEnabled: DEBUG_MAGIC,
+    magicEnabled: DEBUG_MAGIC || unlimited,
   });
   lastNextKind = null;
   updateModeSelectorUi();
@@ -2320,13 +2349,11 @@ mpMagicPills.forEach((pill) => {
 btnCastLight.addEventListener('click', () => handleCastLight());
 btnCastDark.addEventListener('click', () => handleCastDark());
 
-if (DEBUG_MAGIC) {
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'KeyB' && !e.repeat && screenState === 'playing') {
-      engine.grantDebugMagic();
-    }
-  });
-}
+window.addEventListener('keydown', (e) => {
+  if ((DEBUG_MAGIC || unlimited) && !mp.isInRoom() && e.code === 'KeyB' && !e.repeat && screenState === 'playing') {
+    engine.grantDebugMagic();
+  }
+});
 
 // 綁定主按鈕事件
 btnStart.addEventListener('click', () => {
@@ -2495,10 +2522,25 @@ onAuthChange((user) => {
     authUser.classList.add('hidden');
   }
   if (previous !== currentAuthUid) {
+    stopOwner?.();
+    stopOwner = undefined;
+    developer = unlimited = false;
+    setDeveloperUnlocks(false);
+    syncOwnerTools();
     cloud?.stop();
     cloud = currentAuthUid ? new CloudSave(currentAuthUid, refreshProfile) : null;
     refreshProfile();
     cloud?.start();
+    if (isGoogleUser(user)) {
+      stopOwner = watchOwner(user, enabled => {
+        if (currentAuthUid !== user.uid || developer === enabled) return;
+        developer = enabled;
+        if (!enabled) unlimited = false;
+        setDeveloperUnlocks(enabled);
+        syncOwnerTools();
+        refreshProfile();
+      });
+    }
   }
   if (screenState === 'leaderboard') {
     void loadLeaderboardBoard(currentBoard, currentBoardHazard, currentBoardPlatform);
