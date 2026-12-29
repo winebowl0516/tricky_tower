@@ -256,7 +256,14 @@ let selectedRaceTarget: number = RULES.raceTargets[0];
 let selectedHazard: HazardLevel = 'normal';
 let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
+interface Ceremony {
+  name: string;
+  startAt: number;
+}
+
 let roundScene: {
+  ceremony?: Ceremony;
+  reducedMotion: boolean;
   scene: RoundScene;
   snapshot: TowerSnapshot;
   startedAt: number;
@@ -1151,6 +1158,8 @@ function getSubmittableScore(
 
 function clearRoundScene(): void {
   roundScene = null;
+  btnViewRoundScene.textContent = '查看高塔';
+  btnMpNextRound.disabled = btnMpBackRoom.disabled = false;
   finishedLocalSnapshot = null;
   retriedWithoutHost = false;
   appEl.classList.remove('viewing-round-scene');
@@ -1171,12 +1180,17 @@ function setRoundSceneView(viewing: boolean, hold = false): void {
   needsIdleRedraw = true;
 }
 
-function startRoundScene(snapshot: TowerSnapshot): void {
-  const scene = createRoundScene(snapshot);
+function startRoundScene(snapshot: TowerSnapshot, ceremony?: Ceremony): void {
+  const scene = createRoundScene(snapshot, Boolean(ceremony));
   if (!scene) return;
-  roundScene = { scene, snapshot, startedAt: performance.now(), viewing: false, hold: false };
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  roundScene = { ceremony, reducedMotion, scene, snapshot, startedAt: performance.now(), viewing: false, hold: false };
   btnViewRoundScene.classList.remove('hidden');
-  if (scene.mode !== 'race' && !matchMedia('(prefers-reduced-motion: reduce)').matches) setRoundSceneView(true);
+  if (ceremony) {
+    const remaining = ceremony.startAt + scene.duration * 1000 - mp.getServerNow();
+    btnMpNextRound.disabled = btnMpBackRoom.disabled = remaining > -1150;
+    if (remaining > 0) setRoundSceneView(true);
+  } else if (scene.mode !== 'race' && !reducedMotion) setRoundSceneView(true);
 }
 
 function showMpSettling(): void {
@@ -1371,6 +1385,8 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
 
 function showMpResult(room: RoomData): void {
   const wasResult = screenState === 'mp-result';
+  // 頒獎名單已固定，僅在房主交接時更新操作按鈕。
+  if (wasResult && room.ceremony && mp.isHost() === !btnMpNextRound.classList.contains('hidden')) return;
   screenState = 'mp-result';
   mpMenuOpenDuringMatch = false;
   countdownOverlay.classList.add('hidden');
@@ -1406,7 +1422,7 @@ function showMpResult(room: RoomData): void {
   }
   overlayDesc.classList.add('hidden');
 
-  const players = getSortedPlayers(room);
+  const players = room.ceremony?.players?.slice() ?? getSortedPlayers(room);
   // 最終回合也保留當輪獎牌，錦標賽總冠軍另列於標題。
   const order = room.lastRoundOrder ?? [];
   const position = (id: string) => order.includes(id) ? order.indexOf(id) : 99;
@@ -1426,18 +1442,20 @@ function showMpResult(room: RoomData): void {
       : '等待房主開始下一回合…';
   }
   btnMpLeave.classList.remove('hidden');
-  if (!wasResult) {
+  if (!wasResult && room.winnerId) {
+    const tower = room.ceremony?.tower ?? room.snapshots?.[room.winnerId];
     const local = finishedLocalSnapshot ?? engine.getSnapshot(1);
-    if (room.mode === 'race' && room.winnerId !== myUid && room.winnerId) {
-      const winner = room.snapshots?.[room.winnerId];
-      if (winner) {
-        const snapshot = decodeCompactSnapshot(winner, room.mode, room.raceTargetMeters, local.platformType, room.seed);
-        startRoundScene({ ...snapshot, status: 'won' });
-      }
-    } else {
-      startRoundScene(local);
+    const winner = tower
+      ? decodeCompactSnapshot(tower, room.mode, room.raceTargetMeters, local.platformType, room.seed)
+      : room.winnerId === myUid ? local : null;
+    if (winner) {
+      startRoundScene({ ...winner, status: 'won', active: null }, {
+        name: room.winnerName || '玩家',
+        startAt: room.ceremony?.startAt ?? mp.getServerNow(),
+      });
     }
   }
+  btnViewRoundScene.textContent = '查看冠軍塔';
   btnViewRoundScene.classList.toggle('hidden', roundScene === null);
   needsIdleRedraw = true;
 }
@@ -2361,19 +2379,23 @@ function loop(now: number): void {
   lastTime = now;
 
   if (roundScene && (screenState === 'result' || screenState === 'mp-result')) {
-    const { scene, snapshot, viewing, hold, startedAt } = roundScene;
+    const { scene, snapshot, viewing, hold, startedAt, ceremony, reducedMotion } = roundScene;
     const animating = viewing && !hold;
-    const elapsed = animating ? Math.min(scene.duration, Math.max(0, (now - startedAt) / 1000)) : scene.duration;
+    const progress = (ceremony ? mp.getServerNow() - ceremony.startAt : now - startedAt) / 1000;
+    if (ceremony && progress >= scene.duration + 1.15 && btnMpNextRound.disabled) {
+      btnMpNextRound.disabled = btnMpBackRoom.disabled = false;
+    }
+    const elapsed = animating && !reducedMotion ? Math.min(scene.duration, Math.max(0, progress)) : scene.duration;
     if (viewing) {
       const counted = getCountedPieces(scene, elapsed);
-      const label = scene.mode === 'puzzle' ? '已計入的格數'
+      const label = ceremony ? `本輪冠軍 · ${ceremony.name}` : scene.mode === 'puzzle' ? '已計入的格數'
         : scene.mode === 'survival' ? '本局最高高度' : '競速塔頂';
       const value = scene.mode === 'puzzle' ? `${scene.cellTotals[counted]} 格`
         : scene.mode === 'survival' ? `${snapshot.bestHeightMeters.toFixed(1)} m`
-        : '封頂完成';
+        : ceremony ? `封頂 · ${snapshot.bestHeightMeters.toFixed(1)} m` : '封頂完成';
       if (roundSceneLabel.textContent !== label) roundSceneLabel.textContent = label;
       if (roundSceneValue.textContent !== value) roundSceneValue.textContent = value;
-      if (animating && elapsed >= scene.duration) setRoundSceneView(false);
+      if (animating && progress >= scene.duration) setRoundSceneView(false);
     }
     if (animating || needsIdleRedraw) {
       renderer.render(snapshot, frameDt, { showGuides: false, lowFx, ending: { scene, elapsed } });

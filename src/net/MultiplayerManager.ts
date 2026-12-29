@@ -308,6 +308,7 @@ export class MultiplayerManager {
         winnerName: null,
         lastAwarded: null,
         lastRoundOrder: null,
+        ceremony: null,
         championId: isFresh ? null : room.championId ?? null,
         championName: isFresh ? null : room.championName ?? null,
         snapshots: null,
@@ -338,6 +339,7 @@ export class MultiplayerManager {
         winnerName: null,
         lastAwarded: null,
         lastRoundOrder: null,
+        ceremony: null,
         championId: null,
         championName: null,
         snapshots: null,
@@ -602,7 +604,9 @@ export class MultiplayerManager {
       }
     }
 
+    const tower = room.snapshots?.[winnerId];
     void update(ref(db, `rooms/${room.code}`), {
+      ceremony: tower ? { startAt: this.getServerNow() + 250, tower, players: ranked } : null,
       winnerId,
       winnerName,
       awardedRoundId: room.roundId,

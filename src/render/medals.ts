@@ -47,7 +47,7 @@ export function showMedals(list: HTMLElement, room: RoomData, players: RoomPlaye
     const li = document.createElement('li');
     li.classList.toggle('is-me', mine);
     li.classList.toggle('is-winner', rank === 1);
-    li.style.setProperty('--delay', `${index * 90}ms`);
+    li.style.setProperty('--delay', `${(rows.length - index - 1) * 220}ms`);
     li.innerHTML = `${insignia(rank)}
       <div class="medal-details">
         ${room.championId ? `<small>總排名 第 ${overall.indexOf(row) + 1} 名</small>` : ''}

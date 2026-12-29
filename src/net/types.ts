@@ -103,6 +103,8 @@ export interface RoomData {
   lastAwarded?: Record<string, number>;
   /** 本回合排名順序（uid 由第一名排到最後一名） */
   lastRoundOrder?: string[];
+  /** 本輪冠軍的定格畫面和全房共用的播放起點。 */
+  ceremony?: { startAt: number; tower: CompactSnapshot; players: RoomPlayer[] };
   /** 整場錦標賽總冠軍 */
   championId?: string;
   championName?: string;

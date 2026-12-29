@@ -490,6 +490,9 @@ body,
 }
 
 .round-scene p {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   margin: 0;
   font-size: 12px;
   color: var(--text-muted);

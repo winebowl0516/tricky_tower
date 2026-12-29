@@ -30,7 +30,7 @@ function pieceBounds(piece: PieceSnapshot): ViewBounds {
   };
 }
 
-export function createRoundScene(snapshot: TowerSnapshot): RoundScene | null {
+export function createRoundScene(snapshot: TowerSnapshot, shared = false): RoundScene | null {
   const { mode } = snapshot;
   if (mode === 'endless' ||
       (mode === 'race' && snapshot.status !== 'won' && snapshot.raceHoldSeconds <= 0)) return null;
@@ -63,9 +63,12 @@ export function createRoundScene(snapshot: TowerSnapshot): RoundScene | null {
     scene.duration = snapshot.raceHoldRequired;
   } else if (mode === 'puzzle') {
     const laserY = -snapshot.puzzleLaserMeters * PIXELS_PER_METER;
-    const safePieces = snapshot.stacked
-      .filter(piece => getPieceTopY(piece.kind, piece.y, piece.angle, piece.scale ?? 1) >= laserY - 1e-6)
-      .sort((a, b) => a.id - b.id);
+    const top = (piece: PieceSnapshot) => getPieceTopY(piece.kind, piece.y, piece.angle, piece.scale ?? 1);
+    // 聯機座標經過取整，依正式得分選取上緣最低的方塊，再依放置順序計數。
+    const safePieces = shared
+      ? [...snapshot.stacked].sort((a, b) => top(b) - top(a)).slice(0, snapshot.puzzleScore)
+      : snapshot.stacked.filter(piece => top(piece) >= laserY - 1e-6);
+    safePieces.sort((a, b) => a.id - b.id);
     for (const piece of safePieces) {
       pieceOrder.set(piece.id, pieceOrder.size);
       cellTotals.push(cellTotals[cellTotals.length - 1] + PIECE_CELLS[piece.kind].length);
@@ -73,6 +76,7 @@ export function createRoundScene(snapshot: TowerSnapshot): RoundScene | null {
     scene.countStep = Math.min(0.24, 3.2 / Math.max(1, pieceOrder.size));
     scene.duration = 1.15 + pieceOrder.size * scene.countStep;
   }
+  if (shared) scene.duration = Math.max(2.4, scene.duration + 0.65);
   return scene;
 }
 
