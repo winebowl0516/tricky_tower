@@ -3,6 +3,8 @@ import {
   BLOCK_SIZE,
   CONTROL,
   DROP_FAIL_Y,
+  FIXED_DT,
+  SEA_Y,
   getPlatformSegments,
   HALF_BLOCK,
   HAZARDS,
@@ -472,6 +474,14 @@ export class TowerEngine {
     this.active.prevAngle = this.active.angle;
   }
 
+  private checkSplash(kind: PieceKind, scale: number, x: number, y: number, angle: number,
+    prevY: number, prevAngle: number): void {
+    if (!this.events.onSplash || y < SEA_Y - BLOCK_SIZE * scale * 2.2) return;
+    const bottom = -getPieceTopY(kind, -y, angle + Math.PI, scale);
+    const previous = -getPieceTopY(kind, -prevY, prevAngle + Math.PI, scale);
+    if (previous < SEA_Y && bottom >= SEA_Y) this.events.onSplash(x);
+  }
+
   /** 推進固定時間步長（dt 單位為秒） */
   step(dt: number): void {
     // 0. 記錄上一幀世界座標供渲染插值，並更新彈力氣球冷卻
@@ -495,7 +505,11 @@ export class TowerEngine {
     if (this.status === 'playing') {
       if (!this.isRaceHolding()) {
         this.updateHazards(dt);
+        const falling = this.active;
         this.updateActivePiece(dt);
+        // 巨型長條有機會在轉為剛體之前先碰到水面。
+        if (falling) this.checkSplash(falling.kind, falling.scale, falling.x, falling.y,
+          falling.angle, falling.prevY, falling.prevAngle);
         if (!this.isRaceHolding()) this.elapsedSeconds += dt;
       } else {
         this.softDropHeld = false;
@@ -531,6 +545,7 @@ export class TowerEngine {
         y: item.prevY + (world.y - item.prevY) * t,
         angle: item.prevAngle + normalizeAngleDiff(world.angle - item.prevAngle) * t,
         stable: item.stable,
+        fallSpeed: (world.y - item.prevY) / FIXED_DT,
         modifier: item.modifier,
         scale: item.scale,
         vineWrapped: item.vineWrapped,
@@ -1374,6 +1389,12 @@ export class TowerEngine {
     for (let i = this.stacked.length - 1; i >= 0; i--) {
       const item = this.stacked[i];
       const { body } = item;
+
+      // 以方塊下緣穿過水面的瞬間觸發水花，不提前扣命。
+      if (this.events.onSplash && !body.isStatic && body.bounds.max.y >= SEA_Y - 2) {
+        const pose = this.getPieceWorldTransform(item);
+        this.checkSplash(item.kind, item.scale, pose.x, pose.y, pose.angle, item.prevY, item.prevAngle);
+      }
 
       // 判定是否掉出平台下方（若整個藤蔓融合團掉落，依剛體去重移除）
       if (!body.isStatic && body.position.y > DROP_FAIL_Y) {

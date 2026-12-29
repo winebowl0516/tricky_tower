@@ -1,3 +1,4 @@
+import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
 import { rankRound } from './net/ranking';
@@ -209,6 +210,7 @@ const btnCloseRoundScene = getRequiredEl<HTMLButtonElement>('btn-close-round-sce
 const btnViewRoundScene = getRequiredEl<HTMLButtonElement>('btn-view-round-scene');
 const resultNewRecord = getRequiredEl<HTMLElement>('result-new-record');
 const resultGrid = getRequiredEl<HTMLElement>('result-grid');
+const podium = getRequiredEl<HTMLElement>('podium');
 const resultRanking = getRequiredEl<HTMLUListElement>('result-ranking');
 const resultLbNote = getRequiredEl<HTMLElement>('result-lb-note');
 const res1Label = getRequiredEl<HTMLElement>('res-1-label');
@@ -266,6 +268,7 @@ let selectedHazard: HazardLevel = 'normal';
 let selectedPlatform: PlatformChoice = 'normal';
 let screenState: ScreenState = 'menu';
 interface Ceremony {
+  awardSeconds: number;
   name: string;
   startAt: number;
 }
@@ -324,9 +327,9 @@ const engine = new TowerEngine(
         renderer.emitLandingDust(x, y, fallSpeed);
       }
     },
-    onDrop: ({ x }) => {
+    onSplash: x => renderer.emitDropSplash(x),
+    onDrop: () => {
       sound.playDrop();
-      renderer.emitDropSplash(x);
       if (engine.getConfig().mode === 'puzzle') {
         puzzleDropNoticeUntil = performance.now() + 1500;
       }
@@ -1228,6 +1231,7 @@ function getSubmittableScore(
 }
 
 function clearRoundScene(): void {
+  renderer.clearEffects();
   roundScene = null;
   btnViewRoundScene.textContent = '查看高塔';
   btnMpNextRound.disabled = btnMpBackRoom.disabled = false;
@@ -1259,7 +1263,7 @@ function startRoundScene(snapshot: TowerSnapshot, ceremony?: Ceremony): void {
   btnViewRoundScene.classList.remove('hidden');
   if (ceremony) {
     const remaining = ceremony.startAt + scene.duration * 1000 - mp.getServerNow();
-    btnMpNextRound.disabled = btnMpBackRoom.disabled = remaining > -1150;
+    btnMpNextRound.disabled = btnMpBackRoom.disabled = remaining > -ceremony.awardSeconds * 1000;
     if (remaining > 0) setRoundSceneView(true);
   } else if (scene.mode !== 'race' && !reducedMotion) setRoundSceneView(true);
 }
@@ -1356,6 +1360,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   overlay.classList.remove('hidden');
   resultPanel.classList.remove('hidden');
   resultGrid.classList.remove('hidden');
+  podium.classList.add('hidden');
   resultRanking.classList.add('hidden');
   btnStart.classList.remove('hidden');
   btnStart.textContent = '再練一次（同種子）';
@@ -1486,7 +1491,7 @@ function showMpResult(room: RoomData): void {
     overlayBadge.textContent = `👑 錦標賽總冠軍 · 共 ${room.roundId} 回合`;
     overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge badge-lose';
     overlayTitle.textContent = isMeTop ? '你奪得總冠軍！' : `${room.championName || '對手'} 奪冠！`;
-    overlaySubtitle.textContent = `率先累積達 ${target} 個獎盃！ · 本輪獎牌`;
+    overlaySubtitle.textContent = `錦標賽總排名 · 目標 ${target} 盃`;
   } else {
     overlayBadge.textContent = `🏆 第 ${room.roundId} 回合結算 · 目標 ${target} 盃`;
     overlayBadge.className = isMeTop ? 'badge badge-win' : 'badge';
@@ -1500,6 +1505,7 @@ function showMpResult(room: RoomData): void {
   const order = room.lastRoundOrder ?? [];
   const position = (id: string) => order.includes(id) ? order.indexOf(id) : 99;
   players.sort((a, b) => position(a.uid) - position(b.uid));
+  if (!wasResult) showPodium(podium, room, players, lowFx);
   showMedals(resultRanking, room, players, myUid, target);
 
   if (mp.isHost()) {
@@ -1524,6 +1530,7 @@ function showMpResult(room: RoomData): void {
     if (winner) {
       startRoundScene({ ...winner, status: 'won', active: null }, {
         name: room.winnerName || '玩家',
+        awardSeconds: hasChampion && !lowFx && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 2.7 : 1.15,
         startAt: room.ceremony?.startAt ?? mp.getServerNow(),
       });
     }
@@ -2466,7 +2473,7 @@ function loop(now: number): void {
     const { scene, snapshot, viewing, hold, startedAt, ceremony, reducedMotion } = roundScene;
     const animating = viewing && !hold;
     const progress = (ceremony ? mp.getServerNow() - ceremony.startAt : now - startedAt) / 1000;
-    if (ceremony && progress >= scene.duration + 1.15 && btnMpNextRound.disabled) {
+    if (ceremony && progress >= scene.duration + ceremony.awardSeconds && btnMpNextRound.disabled) {
       btnMpNextRound.disabled = btnMpBackRoom.disabled = false;
     }
     const elapsed = animating && !reducedMotion ? Math.min(scene.duration, Math.max(0, progress)) : scene.duration;

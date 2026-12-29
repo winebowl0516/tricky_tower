@@ -1942,3 +1942,88 @@ input:focus-visible {
   backdrop-filter: none;
   box-shadow: none;
 }
+
+/* 錦標賽頒獎台 */
+#podium { width: 100%; color: #e2e8f0; font-size: 13px; }
+.podium-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  overflow: hidden;
+  border: 1px solid #e1c77c55;
+  border-radius: 16px;
+  padding: 0 8px;
+  margin-bottom: 12px;
+  background: radial-gradient(ellipse at 50% 90%, #8d603c 0%, #353660 45%, #111933 90%);
+}
+.podium-place {
+  --metal: #c0d7f0;
+  --stage-height: 37px;
+  grid-row: 1;
+  grid-column: 1;
+  min-width: 0;
+}
+.podium-place[data-rank="1"] {
+  --metal: #ffdd70;
+  --stage-height: 55px;
+  grid-column: 2;
+  z-index: 1;
+}
+.podium-place[data-rank="3"] {
+  --metal: #f0ac82;
+  --stage-height: 27px;
+  grid-column: 3;
+}
+.podium-place canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 7px auto 0;
+  filter: drop-shadow(0 0 4px #bdd5ff40);
+}
+.podium-place strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 7px 7px 0 0;
+  padding: 4px;
+  background: #0f172a;
+  color: var(--metal);
+  border-top: 3px solid;
+}
+.podium-step {
+  height: var(--stage-height);
+  padding-top: 3px;
+  font-weight: 900;
+  color: #172039;
+  background: linear-gradient(115deg, #ffffff66, transparent 56%, #0003), var(--metal);
+  box-shadow: inset 0 -8px 14px #492e2426;
+}
+.podium-burst, .podium-confetti { position: absolute; pointer-events: none; opacity: 0; }
+.podium-burst { left: 16%; top: 22%; color: #88f3ff; }
+.podium-burst:nth-of-type(2) { left: 84%; color: #ffaad7; }
+.podium-burst:nth-of-type(3) { left: 50%; top: 26%; color: #ffe782; }
+.podium-burst b { position: absolute; width: 2px; height: 8px; border-radius: 2px; background: currentColor; }
+.podium-confetti { width: 4px; height: 8px; top: -10px; border-radius: 1px; z-index: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  #podium:not(.still) .podium-place { animation: podium-up .58s cubic-bezier(.2,.78,.4,1) backwards; }
+  #podium:not(.still) [data-rank="1"] { animation-delay: .32s; }
+  .podium-burst { animation: podium-pop .84s ease-out .4s; }
+  .podium-burst:nth-of-type(2) { animation-delay: .65s; }
+  .podium-burst:nth-of-type(3) { animation-delay: .92s; }
+  .podium-confetti { animation: podium-fall 1.45s ease-in; }
+}
+@keyframes podium-up { from { transform: translateY(100%); } }
+@keyframes podium-pop {
+  from { transform: scale(.12); opacity: 1; }
+  35% { opacity: .9; }
+  to { transform: scale(1.7); opacity: 0; }
+}
+@keyframes podium-fall {
+  from { transform: translate(-8px, 0) rotate(0); opacity: .95; }
+  70% { opacity: .85; }
+  to { transform: translate(12px, 212px) rotate(500deg); opacity: 0; }
+}

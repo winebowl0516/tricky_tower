@@ -139,6 +139,9 @@ export function getPlatformSegments(type: PlatformType, seed = ''): PlatformSegm
 /** 操控方塊的水平移動邊界 */
 export const PLAYFIELD_HALF_WIDTH = PLATFORM_HALF_WIDTH + BLOCK_SIZE * 4.5;
 
+/** 水面只供視覺回饋，不改變掉落判定。 */
+export const SEA_Y = 195;
+
 /** 方塊掉出此 Y 座標（底座頂面為 0，往下為正）即判定掉落失誤 */
 export const DROP_FAIL_Y = 360;
 

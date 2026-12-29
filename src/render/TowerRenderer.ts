@@ -9,6 +9,7 @@ import {
   PLAYFIELD_HALF_WIDTH,
   PLATFORM_HALF_WIDTH,
   PLATFORM_WIDTH,
+  SEA_Y,
 } from '../core/constants';
 import { getPieceLocalBounds, getPieceTopY, PIECE_CELLS } from '../core/pieces';
 import type {
@@ -66,6 +67,7 @@ export interface RenderOptions {
 export class TowerRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private ripples: { x: number; time: number }[] = [];
   private readonly particles: Particle[] = [];
   private readonly clouds: Cloud[];
   private readonly stars: Star[];
@@ -153,20 +155,49 @@ export class TowerRenderer {
     this.triggerShake(0.5 + strength * 3.7);
   }
 
-  /** 方塊掉出平台時產生微弱警示波紋粒子 */
+  clearEffects(): void {
+    this.particles.length = 0;
+    this.ripples.length = 0;
+    this.shakeIntensity = 0;
+  }
+
   emitDropSplash(x: number): void {
-    for (let i = 0; i < 12; i++) {
+    if (this.ripples.some(r => r.time < 0.1 && Math.abs(r.x - x) < BLOCK_SIZE)) return;
+    if (this.ripples.length >= 8) this.ripples.shift();
+    this.ripples.push({ x, time: 0 });
+    const count = this.lowFx ? 5 : 18;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 ? 1 : -1;
+      const speed = 85 + Math.random() * 115;
       this.particles.push({
-        x: x + (Math.random() - 0.5) * 40,
-        y: 195,
-        vx: (Math.random() - 0.5) * 140,
-        vy: -120 - Math.random() * 140,
-        size: 3.5 + Math.random() * 4,
+        x: x + side * Math.random() * 20,
+        y: SEA_Y,
+        vx: side * (28 + Math.random() * 95),
+        vy: -speed,
+        size: 2 + Math.random() * 4,
         life: 0,
-        maxLife: 0.5 + Math.random() * 0.35,
-        color: 'rgba(186, 230, 253, 0.85)',
+        maxLife: Math.min(0.95, speed / 130),
+        color: i % 3 ? '#b3edff' : '#ffffff',
       });
     }
+  }
+
+  private drawRipples(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    for (const ripple of this.ripples) {
+      for (const delay of [0, 0.16]) {
+        const t = (ripple.time - delay) / 0.72;
+        if (t < 0 || t >= 1) continue;
+        const radius = 10 + 78 * (1 - (1 - t) ** 2);
+        ctx.strokeStyle = '#e0faff';
+        ctx.lineWidth = 3 - t * 2;
+        ctx.globalAlpha = (1 - t) ** 2;
+        ctx.beginPath();
+        ctx.ellipse(ripple.x, SEA_Y + 5, radius, radius * 0.13, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /** 魔法施放／粉碎方塊時的放射狀光點粒子 */
@@ -315,6 +346,21 @@ export class TowerRenderer {
     // 8. 已堆疊的物理方塊
     const counted = ending ? getCountedPieces(ending.scene, ending.elapsed) : 0;
     for (const piece of snapshot.stacked) {
+      const speed = piece.fallSpeed ?? 0;
+      if (!ending && !effectiveLowFx && speed > 270 && piece.y < SEA_Y) {
+        const length = Math.min(85, (speed - 270) * 0.16);
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        for (const offset of [-13, 0, 13]) {
+          ctx.moveTo(piece.x + offset, piece.y);
+          ctx.lineTo(piece.x + offset, piece.y - 18 - length * (offset ? 0.75 : 1));
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       const tallyIndex = ending?.scene.pieceOrder.get(piece.id);
       const scored = tallyIndex !== undefined && tallyIndex < counted;
       this.drawTetromino(
@@ -378,6 +424,7 @@ export class TowerRenderer {
     }
 
     // 11. 粒子特效
+    if (!ending && !isCompact && this.ripples.length) this.drawRipples(ctx);
     this.drawParticles(ctx);
 
     ctx.restore();
@@ -385,6 +432,25 @@ export class TowerRenderer {
     // 12. 螢幕空間地圖干擾（陣風流線、濃霧霧帶、閃電白閃）
     if (!ending && !isCompact) {
       this.drawHazardScreenEffects(ctx, snapshot, effectiveLowFx);
+      if (anchorY + (SEA_Y - cameraY) * scale > this.height) {
+        for (const ripple of this.ripples) {
+          const x = Math.max(20, Math.min(this.width - 20, this.width / 2 + ripple.x * scale));
+          ctx.save();
+          ctx.translate(x, this.height - 35 + (effectiveLowFx ? 0 : ripple.time * 18));
+          ctx.globalAlpha = Math.max(0, 1 - ripple.time / 0.78);
+          ctx.lineCap = ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-9, -7); ctx.lineTo(0, 0); ctx.lineTo(9, -7);
+          ctx.moveTo(-12, 6); ctx.quadraticCurveTo(-6, 2, 0, 6); ctx.quadraticCurveTo(6, 10, 12, 6);
+          ctx.lineWidth = 6;
+          ctx.strokeStyle = '#12456d';
+          ctx.stroke();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#aff6ff';
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
     ctx.restore();
@@ -432,6 +498,8 @@ export class TowerRenderer {
 
   private updateEffects(dt: number): void {
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 22);
+    for (const ripple of this.ripples) ripple.time += dt;
+    while (this.ripples.length && this.ripples[0].time > 0.88) this.ripples.shift();
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -577,7 +645,7 @@ export class TowerRenderer {
   }
 
   private drawOcean(ctx: CanvasRenderingContext2D, halfWidth: number, bottom: number): void {
-    const seaTop = 195;
+    const seaTop = SEA_Y;
     const grad = ctx.createLinearGradient(0, seaTop, 0, seaTop + 340);
     grad.addColorStop(0, '#0ea5e9');
     grad.addColorStop(0.28, '#0284c7');
@@ -1770,4 +1838,36 @@ function lerpRgb(a: number[], b: number[], t: number): number[] {
 
 function rgbStr(c: number[]): string {
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+}
+/** 依各玩家結算時的實際磚塊位置繪製頒獎台縮圖。 */
+export function drawPodiumTower(canvas: HTMLCanvasElement, pieces: readonly PieceSnapshot[]): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const tower = pieces.filter(p => p.y < 0);
+  if (!tower.length) return;
+  let left = 0, right = 0, top = 0;
+  for (const p of tower) {
+    const bounds = getPieceLocalBounds(p.kind, p.angle, p.scale);
+    left = Math.min(left, p.x + bounds.minX);
+    right = Math.max(right, p.x + bounds.maxX);
+    top = Math.min(top, getPieceTopY(p.kind, p.y, p.angle, p.scale ?? 1));
+  }
+  const scale = Math.min(0.65, (canvas.width - 16) / (right - left), (canvas.height - 8) / -top);
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height);
+  ctx.scale(scale, scale);
+  ctx.translate(-(left + right) / 2, 0);
+  for (const p of tower) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    const size = BLOCK_SIZE * (p.scale ?? 1);
+    const palette = p.crown ? CROWN_STONE : p.modifier && p.modifier !== 'vine'
+      ? MODIFIER_PALETTES[p.modifier] : PIECE_PALETTES[p.kind];
+    for (const cell of PIECE_CELLS[p.kind]) {
+      drawStyledCell(ctx, cell.x * size, cell.y * size, size, palette, false);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
 }

@@ -144,6 +144,7 @@ export interface PieceSnapshot {
   angle: number;
   /** 是否已大致穩定（計入有效高度） */
   stable: boolean;
+  fallSpeed?: number;
   /** 魔法詞綴（藤蔓／岩石／寒冰／彈力） */
   modifier?: PieceModifier | null;
   /** 縮放倍率（預設 1，巨型化為 2） */
@@ -247,6 +248,7 @@ export interface TowerEvents {
     fallSpeed: number;
     modifier?: PieceModifier | null;
   }) => void;
+  onSplash?: (x: number) => void;
   onDrop?: (info: { x: number; kind: PieceKind }) => void;
   onNewBest?: (heightMeters: number) => void;
   onHoldTick?: (secondsLeft: number) => void;
