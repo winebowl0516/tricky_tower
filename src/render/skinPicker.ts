@@ -4,9 +4,13 @@ import { TowerRenderer } from './TowerRenderer';
 
 const key = 'tricky_tower_skin_v1';
 
-export function loadSkin(): Skin {
+export function saveGuestSkin(skin: Skin): void {
+  try { localStorage.setItem(key, skin); } catch { /* 本次遊戲仍可使用 */ }
+}
+
+export function loadSkin(accountSkin?: string): Skin {
   try {
-    const skin = validSkin(localStorage.getItem(key));
+    const skin = validSkin(accountSkin ?? localStorage.getItem(key));
     return skinRequirements()[skin] ? 'classic' : skin;
   } catch { return 'classic'; }
 }
@@ -29,7 +33,6 @@ export function showSkins(panel: HTMLElement, selected: Skin, equip: (skin: Skin
     name.textContent = skins[skin];
     button.append(preview, name, document.createElement('small'));
     button.addEventListener('click', () => {
-      try { localStorage.setItem(key, skin); } catch { /* 本次遊戲仍可使用 */ }
       equip(skin);
       refresh(skin);
     });

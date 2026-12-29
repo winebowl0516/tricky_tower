@@ -4,7 +4,7 @@ import type { RoomData } from './net/types';
 const storageKey = 'tricky_tower_career_v1';
 const modes = ['race', 'survival', 'puzzle', 'endless'] as const;
 const names = { race: '競速', survival: '生存', puzzle: '益智', endless: '無盡' };
-const fresh = () => ({
+export const fresh = () => ({
   solo: { race: 0, survival: 0, puzzle: 0, endless: 0 },
   rounds: { race: 0, survival: 0, puzzle: 0, endless: 0 },
   wins: { race: 0, survival: 0, puzzle: 0, endless: 0 },
@@ -13,11 +13,21 @@ const fresh = () => ({
   recent: [] as { key: string; mode: GameMode; rank: number }[],
 });
 
-type Career = ReturnType<typeof fresh>;
+export type Career = ReturnType<typeof fresh>;
 let session = fresh();
 let memoryOnly = false;
 
+let account: { read: () => Career; save: (data: Career) => void } | null = null;
+
+export function useCareer(source: typeof account): void {
+  account = source;
+}
+
 function read(): Career {
+  return account ? structuredClone(account.read()) : guestCareer();
+}
+
+export function guestCareer(): Career {
   if (memoryOnly) return session;
   try {
     const raw = localStorage.getItem(storageKey);
@@ -32,6 +42,7 @@ function read(): Career {
 }
 
 function save(data: Career): void {
+  if (account) return account.save(data);
   session = data;
   try { localStorage.setItem(storageKey, JSON.stringify(data)); } catch { memoryOnly = true; }
 }

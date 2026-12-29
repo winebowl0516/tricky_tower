@@ -1,7 +1,9 @@
 import { getPieceLocalBounds } from './core/pieces';
-import { loadSkin, showSkins } from './render/skinPicker';
+import { CloudSave } from './net/cloudSave';
+import type { SavedRecords } from './net/profile';
+import { loadSkin, saveGuestSkin, showSkins } from './render/skinPicker';
 import { spellFlight } from './render/spellFlight';
-import { countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
+import { guestCareer, countMatch, countSolo, recordPerformance, recordTuck, renderCareer } from './career';
 import { showPodium } from './render/podium';
 import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
@@ -76,13 +78,6 @@ type ScreenState =
   | 'mp-spectating'
   | 'mp-settling'
   | 'mp-result';
-
-interface SavedRecords {
-  endlessBestMeters: number;
-  survivalBestMeters: number;
-  puzzleBestBlocks: number;
-  raceBestSeconds: Record<string, number>;
-}
 
 interface OpponentView {
   card: HTMLElement;
@@ -300,6 +295,7 @@ let lowFx = loadPreference(STORAGE_LOWFX_KEY, matchMedia('(prefers-reduced-motio
 let lastNextKind: PieceKind | null = null;
 let needsIdleRedraw = true;
 let brokeRecordThisRound = false;
+let cloud: CloudSave | null = null;
 let records = loadRecords();
 let activeDailyDate: string | null = null;
 
@@ -478,6 +474,10 @@ function loadRecords(): SavedRecords {
 }
 
 function saveRecords(next: SavedRecords): void {
+  if (cloud) {
+    cloud.add({ records: next });
+    return;
+  }
   try {
     localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(next));
   } catch {
@@ -583,6 +583,7 @@ function applyChallengeConfig(config: ChallengeConfig): void {
 }
 
 function getDailyBest(date: string): number | null {
+  if (cloud) return cloud.profile.daily[date] ?? null;
   try {
     const raw = localStorage.getItem(`${STORAGE_DAILY_KEY}_${date}`);
     const value = Number(raw);
@@ -615,7 +616,8 @@ function updateDailyResult(snap: TowerSnapshot): void {
   const improved = previous === null || (snap.mode === 'race' ? score < previous : score > previous);
   if (improved) {
     try {
-      localStorage.setItem(`${STORAGE_DAILY_KEY}_${activeDailyDate}`, String(score));
+      if (cloud) cloud.add({ daily: { date: activeDailyDate, score, race: snap.mode === 'race' } });
+      else localStorage.setItem(`${STORAGE_DAILY_KEY}_${activeDailyDate}`, String(score));
     } catch {
       dailyResult.textContent = `每日挑戰成績 ${formatDailyScore(snap.mode, score)}`;
       dailyResult.classList.remove('hidden');
@@ -924,14 +926,20 @@ function showMenu(): void {
 function showCareer(): void {
   screenState = 'career';
   hideAllOverlaySections();
-  overlayBadge.textContent = '本機紀錄';
+  overlayBadge.textContent = cloud ? 'Google 帳號' : '本機紀錄';
   overlayBadge.className = 'badge';
   overlayTitle.textContent = '戰績與成就';
-  overlaySubtitle.textContent = '紀錄保存在這台裝置的瀏覽器';
+  overlaySubtitle.textContent = cloud?.status ?? '訪客紀錄保存在本機，登入 Google 可同步成就';
   overlayDesc.classList.add('hidden');
   btnMpBackMenu.classList.remove('hidden');
   careerPanel.classList.remove('hidden');
   careerBack.classList.remove('hidden');
+  renderCareerPanel();
+  overlay.querySelector('.overlay-card')?.scrollTo(0, 0);
+  careerBack.focus({ preventScroll: true });
+}
+
+function renderCareerPanel(): void {
   const times = RULES.raceTargets.flatMap(target => {
     const seconds = records.raceBestSeconds[String(target)];
     return seconds === undefined ? [] : [`${target} m　${formatTime(seconds)}`];
@@ -943,13 +951,32 @@ function showCareer(): void {
     endless: records.endlessBestMeters ? `${records.endlessBestMeters.toFixed(1)} m` : '—',
   });
   showSkins(careerPanel, renderer.skin, skin => {
+    if (cloud) cloud.add({ skin });
+    else saveGuestSkin(skin);
     renderer.skin = skin;
     lastNextKind = null;
     needsIdleRedraw = true;
     syncHud();
   });
-  overlay.querySelector('.overlay-card')?.scrollTo(0, 0);
-  careerBack.focus({ preventScroll: true });
+  if (cloud?.canImport) {
+    const stats = guestCareer();
+    const best = loadRecords();
+    if (!stats.tuck && !stats.cleanRace && !stats.puzzleBlocks && !stats.survivalHeight &&
+        !Object.values(stats.solo).some(Boolean) && !Object.values(stats.rounds).some(Boolean) &&
+        !best.puzzleBestBlocks && !best.endlessBestMeters && !best.survivalBestMeters &&
+        !Object.keys(best.raceBestSeconds).length) return;
+    const button = document.createElement('button');
+    button.className = 'btn btn-secondary';
+    button.textContent = '合併這台裝置的訪客紀錄';
+    const account = cloud;
+    button.onclick = () => {
+      if (cloud !== account || !confirm('要將本機訪客戰績、最佳成績和成就合併至「' + authName.textContent +
+        '」嗎？場次與獎盃會累加，保留訪客原檔。每台裝置限合併一次。')) return;
+      account.importGuest({ stats, records: best });
+      refreshProfile();
+    };
+    careerPanel.prepend(button);
+  }
 }
 
 function showLeaderboard(
@@ -2422,7 +2449,31 @@ btnGoogleLogout.addEventListener('click', async () => {
   }
 });
 
+function refreshProfile(): void {
+  records = cloud ? structuredClone(cloud.profile.records) : loadRecords();
+  renderer.skin = loadSkin(cloud?.profile.skin);
+  let cheer: string | null = cloud?.profile.cheer ?? null;
+  if (!cloud) {
+    try { cheer = localStorage.getItem(cheerKey); } catch { /* 使用預設 */ }
+  }
+  if (preferences.querySelector<HTMLButtonElement>('[data-cheer][aria-pressed="true"]')?.dataset.cheer !== (cheer ?? 'cheer')) {
+    chooseCheer(cheer, false, false);
+  }
+  lastNextKind = null;
+  needsIdleRedraw = true;
+  if (screenState === 'career') {
+    overlayBadge.textContent = cloud ? 'Google 帳號' : '本機紀錄';
+    overlaySubtitle.textContent = cloud?.status ?? '訪客紀錄保存在本機，登入 Google 可同步成就';
+    renderCareerPanel();
+  } else if (screenState === 'menu') {
+    updateDailyPanel();
+    updateModeSelectorUi();
+    syncHud();
+  }
+}
+
 onAuthChange((user) => {
+  const previous = currentAuthUid;
   if (isGoogleUser(user)) {
     currentAuthUid = user.uid;
     authGuest.classList.add('hidden');
@@ -2442,6 +2493,12 @@ onAuthChange((user) => {
     currentAuthUid = null;
     authGuest.classList.remove('hidden');
     authUser.classList.add('hidden');
+  }
+  if (previous !== currentAuthUid) {
+    cloud?.stop();
+    cloud = currentAuthUid ? new CloudSave(currentAuthUid, refreshProfile) : null;
+    refreshProfile();
+    cloud?.start();
   }
   if (screenState === 'leaderboard') {
     void loadLeaderboardBoard(currentBoard, currentBoardHazard, currentBoardPlatform);
@@ -2572,11 +2629,13 @@ function choosePace(name: string): void {
 
 const cheerKey = 'tower_cheer_v1';
 const cheerButtons = preferences.querySelectorAll<HTMLButtonElement>('[data-cheer]');
-function chooseCheer(value: string | null, preview = false): void {
+function chooseCheer(value: string | null, preview = false, save = true): void {
   const selected = sound.setCheer(value, preview);
   for (const button of cheerButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.cheer === selected));
   }
+  if (!save) return;
+  if (cloud) return cloud.add({ cheer: selected });
   try { localStorage.setItem(cheerKey, selected); } catch { /* 本次遊戲仍可切換 */ }
 }
 try { chooseCheer(localStorage.getItem(cheerKey)); } catch { chooseCheer(null); }

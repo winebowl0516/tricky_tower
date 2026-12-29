@@ -1,5 +1,12 @@
 {
   "rules": {
+    "playerProfiles": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid && auth.token.firebase.sign_in_provider == 'google.com'",
+        ".write": "auth != null && auth.uid == $uid && auth.token.firebase.sign_in_provider == 'google.com'",
+        ".validate": "newData.isString() && newData.val().length <= 65536"
+      }
+    },
     "rooms": {
       "$roomCode": {
         ".read": "auth != null",
