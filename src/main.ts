@@ -1,3 +1,4 @@
+import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
 import { rankRound } from './net/ranking';
 import './style.css';
@@ -83,6 +84,8 @@ interface OpponentView {
   canvas: HTMLCanvasElement;
   renderer: TowerRenderer;
   lastTimestamp: number;
+  motion: RemoteView;
+  drawUntil: number;
 }
 
 function getRequiredEl<T extends HTMLElement>(id: string): T {
@@ -295,6 +298,7 @@ let currentBoardPlatform: PlatformType = 'normal';
 let currentAuthUid: string | null = null;
 
 const mp = new MultiplayerManager({
+  onConnection: online => appEl.classList.toggle('reconnecting', !online),
   onRoomUpdate: (room) => handleRoomUpdate(room),
   onSpellReceived: (event) => handleIncomingSpell(event),
   onError: (msg) => {
@@ -670,13 +674,13 @@ function clearOpponents(): void {
   opponentsPanel.classList.add('hidden');
 }
 
-let watched: { uid: string; timestamp: number; snapshot: TowerSnapshot } | null = null;
-let watchCameraY = 0;
+let watched: { uid: string; timestamp: number; motion: RemoteView } | null = null;
+let lastMiniDraw = 0;
 
 function updateSpectator(room: RoomData, direction = 0): void {
   if (screenState !== 'mp-spectating' || room.winnerId || room.status !== 'playing') return;
   const candidates = getSortedPlayers(room).filter(p =>
-    p.uid !== mp.getUid() && room.snapshots?.[p.uid]?.st === 0);
+    p.uid !== mp.getUid() && !p.disconnectedAt && room.snapshots?.[p.uid]?.st === 0);
   const current = candidates.findIndex(p => p.uid === watched?.uid);
   const index = current < 0 ? 0 : (current + direction + candidates.length) % candidates.length;
   const player = candidates[index];
@@ -695,8 +699,9 @@ function updateSpectator(room: RoomData, direction = 0): void {
   const platform = room.activePlatformType ??
     resolvePlatformChoice(room.platformType ?? 'normal', room.seed, String(room.roundId || 0));
   const snapshot = decodeCompactSnapshot(data, room.mode, room.raceTargetMeters, platform, room.seed);
-  if (switched) watchCameraY = snapshot.cameraTargetY;
-  watched = { uid: player.uid, timestamp: data.t, snapshot };
+  const motion = !switched && watched ? watched.motion : new RemoteView();
+  motion.push(snapshot, performance.now());
+  watched = { uid: player.uid, timestamp: data.t, motion };
   watchStat.textContent = room.mode === 'puzzle'
     ? `有效 ${snapshot.puzzleScore} 塊 · 雷射線 ${snapshot.puzzleLaserMeters.toFixed(1)} m`
     : `❤️ × ${snapshot.lives} · 塔高 ${snapshot.heightMeters.toFixed(1)} m`;
@@ -775,7 +780,7 @@ function handleCastDark(): void {
     const myUid = mp.getUid();
     const players = room?.players ? Object.values(room.players) : [];
     const hasOpponent = players.some((p) => {
-      if (p.uid === myUid) return false;
+      if (p.uid === myUid || p.disconnectedAt) return false;
       const s = room?.snapshots?.[p.uid];
       return !s || s.st !== 2;
     });
@@ -1662,6 +1667,8 @@ function syncOpponents(room: RoomData): void {
         canvas: oppCanvas,
         renderer: oppRenderer,
         lastTimestamp: -1,
+        motion: new RemoteView(),
+        drawUntil: 0,
       };
       opponentViews.set(p.uid, view);
     }
@@ -1669,7 +1676,7 @@ function syncOpponents(room: RoomData): void {
     view.nameEl.textContent = `#${order.indexOf(p.uid) + 1} ${p.name}`;
     const compact = snaps[p.uid];
     if (!compact) {
-      view.statEl.textContent = '0.0m';
+      view.statEl.textContent = p.disconnectedAt ? '重連中…' : '同步中…';
       view.pillEl.classList.add('hidden');
       continue;
     }
@@ -1685,7 +1692,10 @@ function syncOpponents(room: RoomData): void {
       view.statEl.textContent = `${compact.h.toFixed(1)}m`;
     }
 
-    if (room.winnerId === p.uid) {
+    if (p.disconnectedAt) {
+      view.pillEl.textContent = '重連中…';
+      view.pillEl.classList.remove('hidden');
+    } else if (room.winnerId === p.uid) {
       view.pillEl.textContent = '👑 勝出';
       view.pillEl.classList.remove('hidden');
     } else if (compact.st === 2) {
@@ -1702,7 +1712,7 @@ function syncOpponents(room: RoomData): void {
       view.pillEl.classList.add('hidden');
     }
 
-    // 僅在收到新快照時才重繪迷你畫布（約 9Hz），超級省效能
+    // 每份快照只解碼一次，省效能模式直接顯示最新位置。
     if (compact.t !== view.lastTimestamp) {
       view.lastTimestamp = compact.t;
       const oppPlatform =
@@ -1715,7 +1725,10 @@ function syncOpponents(room: RoomData): void {
         oppPlatform,
         room.seed
       );
-      view.renderer.render(decoded, 0, { showGuides: false, lowFx: true, compact: true });
+      const now = performance.now();
+      view.motion.push(decoded, now);
+      view.drawUntil = now + 150;
+      if (lowFx) view.renderer.render(decoded, 0, { showGuides: false, lowFx: true, compact: true });
     }
   }
 }
@@ -2497,14 +2510,19 @@ function loop(now: number): void {
 
   input.update(frameDt);
 
+  if (screenState === 'playing' && !lowFx && now - lastMiniDraw >= 1000 / 30) {
+    for (const view of opponentViews.values()) {
+      if (view.drawUntil <= lastMiniDraw) continue;
+      const frame = view.motion.sample(now);
+      if (frame) view.renderer.render(frame, 0, { showGuides: false, lowFx: true, compact: true });
+    }
+    lastMiniDraw = now;
+  }
+
   if (screenState === 'mp-spectating') {
     // 只播放收到的高塔快照，保留自己的最終成績，不再推進本機物理。
-    const snapshot = watched?.snapshot ?? finishedLocalSnapshot;
-    if (snapshot) {
-      watchCameraY += (snapshot.cameraTargetY - watchCameraY) * (1 - Math.exp(-16 * frameDt));
-      renderer.render(watched ? { ...snapshot, cameraTargetY: watchCameraY } : snapshot,
-        frameDt, { showGuides: false, lowFx });
-    }
+    const snapshot = watched?.motion.sample(now) ?? finishedLocalSnapshot;
+    if (snapshot) renderer.render(snapshot, frameDt, { showGuides: false, lowFx });
   } else if (screenState === 'playing') {
     accumulator += frameDt;
     while (accumulator >= FIXED_DT) {

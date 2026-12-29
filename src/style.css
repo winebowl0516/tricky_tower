@@ -1351,6 +1351,22 @@ body,
 }
 
 /* 聯機淘汰／鎖定後等待其他人結算的提示橫幅 */
+#app.reconnecting::after {
+  content: '連線中斷 · 正在重新連線…';
+  position: absolute;
+  z-index: 40;
+  top: 20%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 18px;
+  background: #422006ed;
+  color: #fde68a;
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .watch-controls { display: none; }
 
 #app.watching :is(.stat-group, .next-box, .touch-controls, .hud-bottom-left,

@@ -19,6 +19,7 @@ export interface RoomPlayer {
   uid: string;
   name: string;
   joinedAt: number;
+  disconnectedAt?: number;
 }
 
 /** [kindIndex, x, y, angle * 100, flags?]（極致省流量的精簡方塊格式） */
@@ -95,6 +96,7 @@ export interface RoomData {
   roundId: number;
   /** 新版競速回合由房主依完成快照結算。舊房間沿用原本的勝負通報。 */
   raceHostResolves?: boolean;
+  initialPlayers?: number;
   /** 單回合第一名（用來觸發回合結算） */
   winnerId?: string;
   winnerName?: string;

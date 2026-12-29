@@ -8,6 +8,8 @@ import {
   ref,
   remove,
   runTransaction,
+  serverTimestamp,
+  type DataSnapshot,
   set,
   update,
   type Unsubscribe,
@@ -25,6 +27,7 @@ import {
 } from './types';
 
 const MAX_PLAYERS = 4;
+const RECONNECT_MS = 15_000;
 const PUBLISH_INTERVAL_MS = 110;
 const COUNTDOWN_MS = 3200;
 export const DEFAULT_TARGET_TROPHIES = 10;
@@ -38,6 +41,7 @@ const ROTATION_SCHEDULE: readonly { mode: MultiplayerMode; raceTargetMeters: num
 ];
 
 export interface MultiplayerCallbacks {
+  onConnection?: (online: boolean) => void;
   onRoomUpdate: (room: RoomData | null) => void;
   onSpellReceived?: (event: SpellEvent) => void;
   onError: (message: string) => void;
@@ -54,7 +58,7 @@ function generateRoomCode(): string {
 
 function nextHost(room: RoomData): string | null {
   return Object.values(room.players ?? {})
-    .filter(player => player.uid !== room.hostId)
+    .filter(player => player.uid !== room.hostId && !player.disconnectedAt)
     .sort((a, b) => a.joinedAt - b.joinedAt || a.uid.localeCompare(b.uid))[0]?.uid ?? null;
 }
 
@@ -72,6 +76,11 @@ export class MultiplayerManager {
   private spellsUnsub: Unsubscribe | null = null;
   private seenSpellIds = new Set<string>();
   private disconnectSuccessor: string | null = null;
+  private connectionUnsub: Unsubscribe | null = null;
+  private reconnecting = false;
+  private reserved = false;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
+  private pendingFinish?: TowerSnapshot;
   private serverTimeOffset = 0;
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
@@ -261,9 +270,13 @@ export class MultiplayerManager {
    * @param resetTournament 若為 true 則將所有人的獎盃歸零，開啟全新錦標賽。
    */
   async startMatch(resetTournament = false): Promise<void> {
-    if (!this.isHost() || !this.currentCode || !this.currentRoom) return;
+    if (this.reconnecting || !this.isHost() || !this.currentCode || !this.currentRoom) return;
     try {
       const room = this.currentRoom;
+      if (Object.values(room.players ?? {}).some(p => p.disconnectedAt)) {
+        this.callbacks.onError('有玩家正在重新連線，請稍候再開局。');
+        return;
+      }
       const nextRoundId = (room.roundId || 0) + 1;
       const isFresh = resetTournament || Boolean(room.championId) || (room.roundId || 0) === 0;
       const rotate = room.rotateModes ?? true;
@@ -302,6 +315,7 @@ export class MultiplayerManager {
         seed: nextSeed,
         startAt: this.getServerNow() + COUNTDOWN_MS,
         roundId: nextRoundId,
+        initialPlayers: playerIds.length,
         raceHostResolves: nextMode === 'race' ? true : null,
         trophies: nextTrophies,
         winnerId: null,
@@ -320,7 +334,7 @@ export class MultiplayerManager {
   }
 
   async backToLobby(resetTournament = false): Promise<void> {
-    if (!this.isHost() || !this.currentCode || !this.currentRoom) return;
+    if (this.reconnecting || !this.isHost() || !this.currentCode || !this.currentRoom) return;
     try {
       const room = this.currentRoom;
       const clearScores = resetTournament || Boolean(room.championId);
@@ -356,6 +370,10 @@ export class MultiplayerManager {
     const room = this.currentRoom;
     if (room?.status !== 'playing') return;
 
+    if (this.reconnecting) {
+      if (snapshot.status !== 'playing') this.pendingFinish = snapshot;
+      return;
+    }
     const now = performance.now();
     const statusChanged = snapshot.status !== this.lastPublishedStatus;
     const livesChanged = snapshot.lives !== this.lastPublishedLives;
@@ -379,7 +397,7 @@ export class MultiplayerManager {
 
   /** 朝目前領先（且尚未淘汰）的對手施放黑魔法；無有效對手時回傳 null */
   sendDarkSpell(spell: DarkSpellKind): { targetUid: string; targetName: string } | null {
-    if (!this.currentCode || !this.uid || !this.currentRoom) return null;
+    if (this.reconnecting || !this.currentCode || !this.uid || !this.currentRoom) return null;
     const room = this.currentRoom;
     if (room.status !== 'playing' || room.mode === 'puzzle') return null;
     if (room.magicEnabled === false) return null;
@@ -387,7 +405,7 @@ export class MultiplayerManager {
     const players = room.players ? Object.values(room.players) : [];
     const snaps = room.snapshots || {};
     const opponents = players.filter((p) => {
-      if (p.uid === this.uid) return false;
+      if (p.uid === this.uid || p.disconnectedAt) return false;
       const s = snaps[p.uid];
       return !s || s.st !== 2;
     });
@@ -427,6 +445,10 @@ export class MultiplayerManager {
   async claimVictory(snapshot: TowerSnapshot): Promise<void> {
     const { currentCode: code, currentRoom: room, uid, nickname } = this;
     if (!code || !uid || room?.status !== 'playing' || snapshot.mode !== 'race' || snapshot.status !== 'won') return;
+    if (this.reconnecting) {
+      this.pendingFinish = snapshot;
+      return;
+    }
     const compact = { ...encodeCompactSnapshot(snapshot), r: room.roundId, t: this.getServerNow() };
     try {
       if (room.winnerId || (room.raceHostResolves && room.players?.[room.hostId])) {
@@ -451,6 +473,7 @@ export class MultiplayerManager {
     const code = this.currentCode;
     const uid = this.uid;
     const room = this.currentRoom;
+    this.stopPresence();
 
     if (this.roomUnsub) {
       this.roomUnsub();
@@ -494,6 +517,46 @@ export class MultiplayerManager {
     }
   }
 
+  private stopPresence(): void {
+    this.connectionUnsub?.();
+    this.connectionUnsub = null;
+    clearTimeout(this.expiryTimer);
+    this.reserved = false;
+    this.reconnecting = false;
+    this.pendingFinish = undefined;
+    this.callbacks.onConnection?.(true);
+  }
+
+  private trackPresence(room: RoomData): void {
+    const uid = this.uid!;
+    const code = room.code;
+    const reserve = room.status === 'playing' && !room.winnerId;
+    if (reserve !== this.reserved) {
+      this.reserved = reserve;
+      const task = onDisconnect(ref(db, `rooms/${code}/players/${uid}`));
+      const action = reserve
+        ? task.set({ ...room.players![uid], disconnectedAt: serverTimestamp() })
+        : task.remove();
+      void action.catch(err => {
+        if (this.currentCode === code) this.callbacks.onError(this.formatError(err, '設定重連保留失敗'));
+      });
+    }
+
+    clearTimeout(this.expiryTimer);
+    if (!this.isHost()) return;
+    const first = Object.values(room.players ?? {}).filter(p => p.disconnectedAt && p.uid !== uid)
+      .sort((a, b) => a.disconnectedAt! - b.disconnectedAt!)[0];
+    if (!first) return;
+    const delay = first.disconnectedAt! + RECONNECT_MS - this.getServerNow();
+    this.expiryTimer = setTimeout(() => {
+      if (this.currentCode !== code || !this.isHost() || this.reconnecting) return;
+      // 逾時清理與玩家重連可能同時發生，僅移除同一次斷線的紀錄。
+      void runTransaction(ref(db, `rooms/${code}/players/${first.uid}`), (p: RoomPlayer | null) =>
+        p?.disconnectedAt === first.disconnectedAt ? null : undefined,
+        { applyLocally: false }).catch(err => this.callbacks.onError(this.formatError(err, '清理離線玩家失敗')));
+    }, Math.max(0, delay));
+  }
+
   private async attachToRoom(code: string): Promise<void> {
     if (!this.uid) return;
     this.currentCode = code;
@@ -503,48 +566,98 @@ export class MultiplayerManager {
     await onDisconnect(playerRef).remove();
 
     const roomRef = ref(db, `rooms/${code}`);
+    const receive = (snap: DataSnapshot) => {
+      if (this.reconnecting || this.currentCode !== code) return;
+      if (!snap.exists() || !this.uid || !snap.child('players').hasChild(this.uid)) {
+        this.stopPresence();
+        this.currentRoom = null;
+        this.currentCode = null;
+        if (this.roomUnsub) {
+          this.roomUnsub();
+          this.roomUnsub = null;
+        }
+        if (this.spellsUnsub) {
+          this.spellsUnsub();
+          this.spellsUnsub = null;
+        }
+        this.seenSpellIds.clear();
+        this.callbacks.onRoomUpdate(null);
+        return;
+      }
+      const room = snap.val() as RoomData;
+      // 過濾跨回合延遲送達的快照，保留未帶回合編號的舊版資料。
+      for (const [id, snapshot] of Object.entries(room.snapshots ?? {})) {
+        if (snapshot.r != null && snapshot.r !== room.roundId) delete room.snapshots?.[id];
+      }
+      this.currentRoom = room;
+      this.trackPresence(room);
+      if (this.isHost()) {
+        const successor = nextHost(room);
+        if (successor !== this.disconnectSuccessor) {
+          this.disconnectSuccessor = successor;
+          // 交接房主，玩家自己的斷線操作另行處理保留期。
+          const task = successor
+            ? onDisconnect(ref(db, `rooms/${code}/hostId`)).set(successor)
+            : onDisconnect(ref(db, `rooms/${code}/hostId`)).cancel();
+          void task.catch(err => {
+            if (this.currentCode !== code || this.disconnectSuccessor !== successor) return;
+            this.disconnectSuccessor = null;
+            this.callbacks.onError(this.formatError(err, '設定斷線交接失敗'));
+          });
+        }
+      }
+      this.checkHostRoundResolution(room);
+      if (this.currentRoom === room) this.callbacks.onRoomUpdate(room);
+    };
+    let generation = 0;
+    const recover = async (attempt: number): Promise<void> => {
+      const previous = this.currentRoom;
+      const valid = () => this.currentCode === code && attempt === generation && this.reconnecting;
+      try {
+        const member = await get(playerRef);
+        if (!valid()) return;
+        if (member.exists()) await onDisconnect(playerRef).remove();
+        if (!valid()) return;
+        await runTransaction(playerRef, (p: RoomPlayer | null) => {
+          if (!p?.disconnectedAt) return;
+          if (this.getServerNow() - p.disconnectedAt >= RECONNECT_MS) return null;
+          const { disconnectedAt, ...player } = p;
+          return player;
+        }, { applyLocally: false });
+        if (!valid()) return;
+        const fresh = await get(roomRef);
+        if (!valid()) return;
+        const pending = this.pendingFinish;
+        this.pendingFinish = undefined;
+        this.reconnecting = false;
+        this.callbacks.onConnection?.(true);
+        this.reserved = false;
+        this.disconnectSuccessor = null;
+        receive(fresh);
+        const current = this.currentRoom;
+        if (pending && current?.status === 'playing' && current.roundId === previous?.roundId && current.seed === previous?.seed && !current.winnerId) {
+          if (pending.status === 'won') void this.claimVictory(pending);
+          else this.publishSnapshot(pending, true);
+        }
+      } catch (err) {
+        if (!valid()) return;
+        this.callbacks.onError(this.formatError(err, '重新連線失敗'));
+        setTimeout(() => { if (valid()) void recover(attempt); }, 1500);
+      }
+    };
+    this.connectionUnsub = onValue(ref(db, '.info/connected'), async state => {
+      const attempt = ++generation;
+      if (this.currentCode !== code) return;
+      if (!state.val()) {
+        this.reconnecting = true;
+        this.callbacks.onConnection?.(false);
+        return;
+      }
+      if (!this.reconnecting) return;
+      await recover(attempt);
+    });
     this.roomUnsub = onValue(
-      roomRef,
-      (snap) => {
-        if (!snap.exists() || !this.uid || !snap.child('players').hasChild(this.uid)) {
-          this.currentRoom = null;
-          this.currentCode = null;
-          if (this.roomUnsub) {
-            this.roomUnsub();
-            this.roomUnsub = null;
-          }
-          if (this.spellsUnsub) {
-            this.spellsUnsub();
-            this.spellsUnsub = null;
-          }
-          this.seenSpellIds.clear();
-          this.callbacks.onRoomUpdate(null);
-          return;
-        }
-        const room = snap.val() as RoomData;
-        // 過濾跨回合延遲送達的快照，保留未帶回合編號的舊版資料。
-        for (const [id, snapshot] of Object.entries(room.snapshots ?? {})) {
-          if (snapshot.r != null && snapshot.r !== room.roundId) delete room.snapshots?.[id];
-        }
-        this.currentRoom = room;
-        if (this.isHost()) {
-          const successor = nextHost(room);
-          if (successor !== this.disconnectSuccessor) {
-            this.disconnectSuccessor = successor;
-            // 同一筆斷線操作移除房主並交接。
-            const task = successor
-              ? onDisconnect(roomRef).update({ [`players/${room.hostId}`]: null, hostId: successor })
-              : onDisconnect(ref(db, `rooms/${code}/hostId`)).cancel();
-            void task.catch(err => {
-              if (this.currentCode !== code || this.disconnectSuccessor !== successor) return;
-              this.disconnectSuccessor = null;
-              this.callbacks.onError(this.formatError(err, '設定斷線交接失敗'));
-            });
-          }
-        }
-        this.checkHostRoundResolution(room);
-        if (this.currentRoom === room) this.callbacks.onRoomUpdate(room);
-      },
+      roomRef, receive,
       (err) => {
         this.callbacks.onError(this.formatError(err, '房間連線中斷'));
       }
@@ -572,6 +685,8 @@ export class MultiplayerManager {
 
     if (room.awardedRoundId === room.roundId || this.localAwardedRoundId === room.roundId) return;
     const { ranked, decided } = rankRound(room);
+    if (!room.winnerId && room.mode === 'survival' && ranked[0]?.disconnectedAt &&
+        room.snapshots?.[ranked[0].uid]?.st !== 2) return;
     if (!decided || !ranked.length) return;
     const winnerId = room.winnerId ?? ranked[0].uid;
     const winnerName = room.winnerName ?? ranked[0].name;

@@ -9,7 +9,7 @@ export function rankRound(room: RoomData) {
   const alive = players.filter(p => snaps[p.uid]?.st !== 2).length;
   const decided = Boolean(room.winnerId) || (room.mode === 'race'
     ? room.raceHostResolves === true && players.some(p => finished(p.uid))
-    : alive === 0 || (room.mode === 'survival' && players.length > 1 && alive === 1));
+    : alive === 0 || (room.mode === 'survival' && (room.initialPlayers ?? players.length) > 1 && alive === 1));
 
   const ranked = players.sort((a, b) => {
     if (a.uid === b.uid) return 0;
