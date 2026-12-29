@@ -12,6 +12,7 @@ import {
   PLATFORM_HALF_WIDTH,
   PLAYFIELD_HALF_WIDTH,
   RULES,
+  TUCK_PRACTICE,
 } from './constants';
 import { getPieceLocalBounds, getRotatedCellOffsets, PIECE_CELLS, PIECE_COLLIDERS } from './pieces';
 import { createRandomSeed, PieceBag, SeededRng } from './rng';
@@ -32,6 +33,7 @@ import type {
   RoundStatus,
   TowerEvents,
   TowerSnapshot,
+  TuckPracticeTiming,
 } from './types';
 
 interface StackedPiece {
@@ -138,6 +140,7 @@ export class TowerEngine {
   private puzzleLaserMeters: number = RULES.puzzleStartMeters;
   private puzzleScore = 0;
   private puzzlePlacementId: number | null = null;
+  private tuckPracticeTiming: TuckPracticeTiming | null = null;
   private endReason: RoundEndReason = null;
   private bag: PieceBag;
   private hazardRng: SeededRng;
@@ -252,6 +255,14 @@ export class TowerEngine {
 
   /** 重新開始本局（可指定新種子與規則設定；省略則沿用目前設定） */
   reset(newSeed?: string, newConfig?: Partial<GameConfig>): void {
+    this.resetRound(newSeed, newConfig, null);
+  }
+
+  private resetRound(
+    newSeed: string | undefined,
+    newConfig: Partial<GameConfig> | undefined,
+    tuckPracticeTiming: TuckPracticeTiming | null
+  ): void {
     const removedBodies = new Set<number>();
     for (const item of this.stacked) {
       if (!removedBodies.has(item.body.id)) {
@@ -310,7 +321,9 @@ export class TowerEngine {
       this.seed = newSeed.trim().length > 0 ? newSeed.trim().toUpperCase() : createRandomSeed();
     }
     const seedChanged = this.seed !== prevSeed;
-    if (platformChanged || (this.config.platformType === 'procedural' && seedChanged)) {
+    const practiceChanged = this.tuckPracticeTiming !== tuckPracticeTiming;
+    this.tuckPracticeTiming = tuckPracticeTiming;
+    if (practiceChanged || platformChanged || (this.config.platformType === 'procedural' && seedChanged)) {
       this.rebuildPlatform(this.config.platformType);
     }
     this.bag = new PieceBag(this.seed);
@@ -321,6 +334,18 @@ export class TowerEngine {
     Matter.Engine.clear(this.engine);
 
     this.spawnNextPiece();
+  }
+
+  startTuckPractice(timing: TuckPracticeTiming): void {
+    this.resetRound(undefined, { mode: 'endless', platformType: 'normal', hazardLevel: 'off', magicEnabled: false }, timing);
+  }
+
+  getTuckPracticeTiming(): TuckPracticeTiming | null {
+    return this.tuckPracticeTiming;
+  }
+
+  private getLockDelay(): number {
+    return this.tuckPracticeTiming === 'relaxed' ? TUCK_PRACTICE.relaxedLockDelay : CONTROL.lockDelay;
   }
 
   getConfig(): GameConfig {
@@ -560,7 +585,7 @@ export class TowerEngine {
         isHardDropping: this.active.isHardDropping,
         isGrounded: this.active.lockTimer > 0,
         tuckRemainingRatio: this.active.lockTimer > 0
-          ? Math.max(0, 1 - this.active.lockTimer / CONTROL.lockDelay)
+          ? Math.max(0, 1 - this.active.lockTimer / this.getLockDelay())
           : 0,
         projectedLandingY: this.computeProjectedLandingY(this.active, interpX, interpY),
         modifier: this.active.modifier,
@@ -617,7 +642,8 @@ export class TowerEngine {
   }
 
   private spawnNextPiece(): void {
-    const kind = this.bag.draw();
+    const practice = this.tuckPracticeTiming !== null;
+    const kind = practice ? 'I' : this.bag.draw();
     let scale = 1;
     let modifier: PieceModifier | null = null;
     let rotationLocked = false;
@@ -657,8 +683,12 @@ export class TowerEngine {
 
     const spawnRefY = Math.min(this.cameraDesiredY, this.highestStableY);
     const extraOffset = scale > 1 ? BLOCK_SIZE * 1.6 : 0;
-    const spawnY = Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
-    const alignedX = this.alignToHalfGrid(0, kind, 0, scale);
+    const spawnY = practice
+      ? TUCK_PRACTICE.shelfTopY - 2 * BLOCK_SIZE - 12
+      : Math.min(CONTROL.minSpawnY - extraOffset, spawnRefY - CONTROL.spawnOffsetY - extraOffset);
+    const alignedX = practice ? TUCK_PRACTICE.startX : this.alignToHalfGrid(0, kind, 0, scale);
+    const rotationSteps = practice ? 1 : 0;
+    const angle = rotationSteps * HALF_PI;
 
     this.active = {
       id: this.nextId++,
@@ -667,10 +697,10 @@ export class TowerEngine {
       y: spawnY,
       prevX: alignedX,
       prevY: spawnY,
-      prevAngle: 0,
+      prevAngle: angle,
       targetX: alignedX,
-      rotationSteps: 0,
-      angle: 0,
+      rotationSteps,
+      angle,
       isHardDropping: false,
       lockTimer: 0,
       lockResets: 0,
@@ -694,6 +724,7 @@ export class TowerEngine {
 
   private updateActivePiece(dt: number): void {
     if (!this.active) {
+      if (this.tuckPracticeTiming) return;
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         this.spawnNextPiece();
@@ -782,7 +813,7 @@ export class TowerEngine {
         }
 
         piece.lockTimer += dt;
-        if (piece.lockTimer >= CONTROL.lockDelay) {
+        if (piece.lockTimer >= this.getLockDelay()) {
           this.releaseActivePiece(false, fallSpeed);
         }
         return;
@@ -794,7 +825,7 @@ export class TowerEngine {
         piece.lockTimer = 0;
       } else {
         piece.lockTimer += dt;
-        if (piece.lockTimer >= CONTROL.lockDelay) {
+        if (piece.lockTimer >= this.getLockDelay()) {
           this.releaseActivePiece(false, fallSpeed);
           return;
         }
@@ -1377,6 +1408,20 @@ export class TowerEngine {
     if (this.status === 'playing' && this.config.mode === 'puzzle') {
       this.updatePuzzleLaser(dt, this.droppedCount - droppedBefore);
     }
+    if (this.status === 'playing' && this.tuckPracticeTiming && !this.active) {
+      const piece = this.stacked[0];
+      if (!piece) {
+        this.finishRound('lost', 'tuck_miss');
+      } else {
+        const { x, y, angle } = this.getPieceWorldTransform(piece);
+        const atBottom = y + 2 * BLOCK_SIZE >= TUCK_PRACTICE.floorTopY - 3;
+        if (atBottom && Math.abs(x) < 1.5 && Math.abs(Math.cos(angle)) < 0.08) {
+          this.finishRound('won', 'tuck_success');
+        } else if (piece.stable) {
+          this.finishRound('lost', 'tuck_miss');
+        }
+      }
+    }
 
     // 鏡頭焦點跟隨：往上跟得順暢、往下有 0.65 秒延遲與死區（防抖動）
     const baseFocusY = -BLOCK_SIZE * 0.6;
@@ -1457,7 +1502,18 @@ export class TowerEngine {
     for (const body of this.platformBodies) {
       Matter.Composite.remove(this.world, body);
     }
-    const segments = getPlatformSegments(type, this.seed);
+    const { shelfTopY, floorTopY } = TUCK_PRACTICE;
+    const segments = this.tuckPracticeTiming
+      ? [
+          ...[-1, 1].map(dir => ({
+            cx: dir * BLOCK_SIZE,
+            topY: shelfTopY,
+            w: BLOCK_SIZE,
+            h: floorTopY - shelfTopY,
+          })),
+          { cx: 0, topY: floorTopY, w: 3 * BLOCK_SIZE, h: BLOCK_SIZE },
+        ]
+      : getPlatformSegments(type, this.seed);
     this.platformSegments = segments;
     this.platformBodies = segments.map((seg, idx) =>
       Matter.Bodies.rectangle(seg.cx, seg.topY + seg.h / 2, seg.w, seg.h, {

@@ -108,8 +108,10 @@ export interface HazardSnapshot {
 /** 單局勝負狀態 */
 export type RoundStatus = 'playing' | 'won' | 'lost';
 
+export type TuckPracticeTiming = 'relaxed' | 'standard';
+
 /** 結束原因（供結算畫面顯示具體說明） */
-export type RoundEndReason = 'race_win' | 'lives_out' | 'puzzle_laser' | null;
+export type RoundEndReason = 'race_win' | 'lives_out' | 'puzzle_laser' | 'tuck_success' | 'tuck_miss' | null;
 
 /** 單局規則設定 */
 export interface GameConfig {
