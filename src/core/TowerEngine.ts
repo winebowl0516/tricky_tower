@@ -126,6 +126,9 @@ export class TowerEngine {
   /** 巨型化（2×）專用探測剛體 */
   private readonly probeExactGiant: Matter.Body[];
   private readonly probeSlideGiant: Matter.Body[];
+  /** 塞塊使用與落地剛體相同的單格寬度，不借用側滑容差。 */
+  private readonly probeTuck: Matter.Body[];
+  private readonly probeTuckGiant: Matter.Body[];
   /** 浮島防重疊探測剛體 */
   private readonly islandProbe: Matter.Body;
   private readonly events: TowerEvents;
@@ -245,6 +248,12 @@ export class TowerEngine {
     );
     this.probeSlideGiant = Array.from({ length: 4 }, () =>
       Matter.Bodies.rectangle(0, 0, giantExact - 0.8, giantExact - 0.8, { isStatic: true })
+    );
+    this.probeTuck = Array.from({ length: 4 }, () =>
+      Matter.Bodies.rectangle(0, 0, exactSize, exactSize, { isStatic: true })
+    );
+    this.probeTuckGiant = Array.from({ length: 4 }, () =>
+      Matter.Bodies.rectangle(0, 0, giantExact, giantExact, { isStatic: true })
     );
     this.islandProbe = Matter.Bodies.rectangle(0, 0, MAGIC.islandWidth, MAGIC.islandHeight, {
       isStatic: true,
@@ -369,17 +378,19 @@ export class TowerEngine {
     const bounds = getPieceLocalBounds(piece.kind, piece.rotationSteps * HALF_PI, piece.scale);
     const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
-    const grounded = piece.lockTimer > 0;
-    const startX = grounded ? piece.x : piece.targetX;
+    const limit = dir < 0 ? minCenterX : maxCenterX;
+    if (this.tryInsertIntoGap(piece, dir, limit)) {
+      this.events.onMove?.();
+      return;
+    }
+    const startX = piece.targetX;
     const desired = Math.max(minCenterX, Math.min(maxCenterX, startX + dir * HALF_BLOCK));
 
     if (Math.abs(desired - startX) < 0.01) return;
 
     // 細分掃描：能移多少就移多少（讓 8px / 16px 的微縫也能貼進去）
     let bestX = startX;
-    const steps = grounded ? Math.ceil(Math.abs(desired - startX)) : 10;
-    const seekGap = grounded && !this.canSinkIntoGap(piece, startX, piece.y, piece.rotationSteps);
-    let entryX: number | null = null;
+    const steps = 10;
     let blockedBody: Matter.Body | null = null;
     for (let i = 1; i <= steps; i++) {
       const testX = startX + ((desired - startX) * i) / steps;
@@ -389,23 +400,10 @@ export class TowerEngine {
         break;
       }
       bestX = testX;
-      // 前方也有側壁才協助對準，讓普通的移出平台邊緣維持原本的手感。
-      if (seekGap && this.canSinkIntoGap(piece, testX, piece.y, piece.rotationSteps) &&
-          this.wouldCollide(
-            piece.kind, testX + dir * CONTROL.tuckKickMaxPx, piece.y + CONTROL.tuckEntryDepthPx,
-            piece.rotationSteps, true, piece.scale
-          )) {
-        entryX = testX;
-        break;
-      }
     }
 
     if (Math.abs(bestX - startX) > 0.2) {
       piece.targetX = bestX;
-      if (entryX !== null) {
-        // 這段水平路徑已逐像素驗證，先對準缺口，再由正常下落接手。
-        piece.x = piece.prevX = entryX;
-      }
       this.tryRefreshLockDelay();
       this.events.onMove?.();
     } else if (blockedBody && !blockedBody.isStatic && piece.nudgeCooldown <= 0) {
@@ -415,7 +413,7 @@ export class TowerEngine {
     }
   }
 
-  /** 旋轉 90°。接觸支撐後優先尋找附近能旋入的窄縫，再嘗試較大的踢牆位移。 */
+  /** 旋轉 90°，受阻時嘗試水平與微幅上抬的踢牆位移。 */
   rotate(dir: -1 | 1): void {
     this.tryRotate(dir, false);
   }
@@ -436,14 +434,8 @@ export class TowerEngine {
     const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
     const grounded = piece.lockTimer > 0;
     const kickScale = piece.scale;
-    const xKickOffsets = [0];
-    if (grounded) {
-      for (let offset = 1; offset <= CONTROL.tuckKickMaxPx * kickScale; offset++) {
-        xKickOffsets.push(dir * offset, -dir * offset);
-      }
-    }
-    xKickOffsets.push(...[-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map((v) => v * HALF_BLOCK * kickScale));
-    const yKickOffsets = grounded ? [0, -3, -6, -9, -12] : [0, -6, -12];
+    const xKickOffsets = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2].map(v => v * HALF_BLOCK * kickScale);
+    const yKickOffsets = [0, -6, -12];
     let placement: { x: number; y: number } | null = null;
 
     search:
@@ -456,15 +448,8 @@ export class TowerEngine {
         }
         if (this.wouldCollide(piece.kind, testX, testY, nextRot, true, piece.scale)) continue;
 
-        placement ??= { x: testX, y: testY };
-        if (!grounded) break search;
-        if (ky === 0 && Math.abs(kx) <= CONTROL.tuckKickMaxPx * kickScale &&
-            this.canSinkIntoGap(piece, testX, testY, nextRot)) {
-          placement = { x: testX, y: testY };
-          break search;
-        }
-        // 離開同高度的小幅探測後，保留最早找到的正常旋轉位置。
-        if (ky !== 0 || Math.abs(kx) > CONTROL.tuckKickMaxPx * kickScale) break search;
+        placement = { x: testX, y: testY };
+        break search;
       }
     }
     if (!placement) return false;
@@ -479,7 +464,7 @@ export class TowerEngine {
     piece.rotationSteps = nextRot;
     const aligned = this.alignToHalfGrid(x, piece.kind, nextRot, piece.scale);
     const clampedAligned = Math.max(minCenterX, Math.min(maxCenterX, aligned));
-    // 旋入窄縫後保留實際位置，避免對齊半格時把方塊拉出缺口。
+    // 貼在支撐面旋轉後保留實際位置，避免對齊半格時擠到鄰塊。
     piece.targetX = grounded || this.wouldCollide(piece.kind, clampedAligned, y, nextRot, true, piece.scale)
       ? x
       : clampedAligned;
@@ -781,18 +766,6 @@ export class TowerEngine {
       const nextY = piece.y + stepY;
 
       if (this.wouldCollide(piece.kind, piece.x, nextY, piece.rotationSteps, false, piece.scale)) {
-        // 角落微幅滑導：若只差極小距離（≤ 6px）就能完全掉進洞口，順勢滑進去
-        if (!piece.isHardDropping && piece.lockTimer === 0) {
-          const assistX = this.findCornerAssistX(piece, nextY);
-          if (assistX !== null) {
-            piece.x = assistX;
-            piece.targetX = assistX;
-            piece.y = nextY;
-            remainingY -= stepY;
-            continue;
-          }
-        }
-
         // 用二分法找最接近但不重疊的精準 Y，避免剛體生成時因重疊而被彈飛
         let low = piece.y;
         let high = nextY;
@@ -1283,40 +1256,97 @@ export class TowerEngine {
     Matter.Body.setVelocity(root, { x: nextVx, y: root.velocity.y });
   }
 
-  private findCornerAssistX(piece: ActivePieceState, nextY: number): number | null {
-    const { kind, x, y, rotationSteps, scale } = piece;
-    const bounds = getPieceLocalBounds(kind, rotationSteps * HALF_PI, scale);
-    const minCenterX = -PLAYFIELD_HALF_WIDTH - bounds.minX;
-    const maxCenterX = PLAYFIELD_HALF_WIDTH - bounds.maxX;
+  private tryInsertIntoGap(piece: ActivePieceState, dir: -1 | 1, limit: number): boolean {
+    const { kind, y, rotationSteps, scale } = piece;
+    // 在目前位置能繼續落下時，方向鍵照常做半格移動。
+    const depth = CONTROL.tuckEntryDepthPx;
+    if (piece.lockTimer === 0 && !this.wouldCollide(kind, piece.x, y + depth, rotationSteps, false, scale)) return false;
 
-    let canSlideLeft = true;
-    let canSlideRight = true;
-    for (let offset = 1; offset <= CONTROL.cornerAssistMaxPx && (canSlideLeft || canSlideRight); offset++) {
-      const leftX = x - offset;
-      const rightX = x + offset;
-      canSlideLeft = canSlideLeft && leftX >= minCenterX &&
-        !this.wouldCollide(kind, leftX, y, rotationSteps, true, scale);
-      canSlideRight = canSlideRight && rightX <= maxCenterX &&
-        !this.wouldCollide(kind, rightX, y, rotationSteps, true, scale);
-      if (canSlideLeft && !this.wouldCollide(kind, leftX, nextY, rotationSteps, false, scale)) {
-        return leftX;
+    const obstacles = this.getObstacles();
+    const probes = scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
+    const angle = rotationSteps * HALF_PI;
+    const descentSteps = Math.ceil(depth / CONTROL.maxCollisionStep);
+    const blockedSideAt = (x: number): number | null => {
+      for (let step = descentSteps; step > 0; step--) {
+        const offset = depth * step / descentSteps;
+        let side = 0;
+        const hitBody = this.findProbeCollision(kind, x, y + offset, angle, scale, probes, (hit, probe) => {
+          if (hit.depth <= 0.001) return false;
+          if (Math.abs(hit.normal.x) > Math.abs(hit.normal.y)) {
+            side = Math.sign(hit.normal.x) * (hit.bodyA === probe ? 1 : -1);
+          }
+          return true;
+        }, obstacles);
+        if (hitBody) return side;
       }
-      if (canSlideRight && !this.wouldCollide(kind, rightX, nextY, rotationSteps, false, scale)) {
-        return rightX;
+      return null;
+    };
+
+    let previousSide: number | null = blockedSideAt(piece.x);
+    if (previousSide === null) return false;
+    let previousX = piece.x;
+    const distance = Math.min(HALF_BLOCK, (limit - piece.x) * dir);
+    const steps = Math.ceil(distance * 2);
+    for (let i = 1; i <= steps; i++) {
+      const x = piece.x + dir * distance * i / steps;
+      if (this.wouldCollide(kind, x, y, rotationSteps, true, scale)) break;
+      const side = blockedSideAt(x);
+      let entrance: number | null = side === null ? x : null;
+      if (previousSide === dir && side === -dir) {
+        // 兩側都是牆時，補查相鄰取樣之間的次像素空隙。
+        let from = previousX;
+        let to = x;
+        for (let probe = 0; probe < 8; probe++) {
+          const mid = (from + to) / 2;
+          const midSide = blockedSideAt(mid);
+          if (midSide === null) {
+            entrance = mid;
+            break;
+          }
+          if (midSide === dir) from = mid;
+          else if (midSide === -dir) to = mid;
+          else break;
+        }
       }
+
+      if (entrance !== null) {
+        const center = this.centerTuckEntrance(entrance, blockedSideAt);
+        if (center !== null && (center - piece.x) * dir > 0 && (limit - center) * dir >= 0) {
+          const move = center - piece.x;
+          const sweepSteps = Math.ceil(Math.abs(move));
+          for (let j = 1; j <= sweepSteps; j++) {
+            const sweepX = piece.x + move * j / sweepSteps;
+            if (this.wouldCollide(kind, sweepX, y, rotationSteps, true, scale)) return false;
+          }
+          piece.x = piece.prevX = piece.targetX = center;
+          piece.y = piece.prevY = y + depth;
+          piece.angle = piece.prevAngle = angle;
+          piece.lockTimer = 0;
+          return true;
+        }
+      }
+      previousX = x;
+      previousSide = side;
     }
-    return null;
+    return false;
   }
 
-  private canSinkIntoGap(piece: ActivePieceState, x: number, y: number, rotationSteps: number): boolean {
-    const depth = CONTROL.tuckEntryDepthPx;
-    const steps = Math.ceil(depth / CONTROL.maxCollisionStep);
-    for (let i = 1; i <= steps; i++) {
-      if (this.wouldCollide(piece.kind, x, y + (depth * i) / steps, rotationSteps, false, piece.scale)) {
-        return false;
+  private centerTuckEntrance(x: number, blockedSideAt: (x: number) => number | null): number | null {
+    const reach = CONTROL.tuckWallProbePx;
+    if (blockedSideAt(x - reach) === null || blockedSideAt(x + reach) === null) return null;
+
+    const edges = [-1, 1].map(dir => {
+      let free = x;
+      let wall = x + dir * reach;
+      for (let step = 0; step < 8; step++) {
+        const mid = (free + wall) / 2;
+        if (blockedSideAt(mid) === null) free = mid;
+        else wall = mid;
       }
-    }
-    return !this.wouldCollide(piece.kind, x, y + depth, rotationSteps, true, piece.scale);
+      return free;
+    });
+    const center = (edges[0] + edges[1]) / 2;
+    return blockedSideAt(center) === null ? center : null;
   }
 
   private evaluateTower(dt: number): void {
@@ -1574,10 +1604,10 @@ export class TowerEngine {
     angle: number,
     scale: number,
     probes: Matter.Body[],
-    blocks: (hit: Matter.Collision) => boolean
+    blocks: (hit: Matter.Collision, probe: Matter.Body) => boolean,
+    obstacles = this.getObstacles()
   ): Matter.Body | null {
     const offsets = getRotatedCellOffsets(kind, angle, scale);
-    const obstacles = this.getObstacles();
     for (let i = 0; i < 4; i++) {
       const part = probes[i];
       Matter.Body.setPosition(part, { x: x + offsets[i].x, y: y + offsets[i].y });
@@ -1590,7 +1620,7 @@ export class TowerEngine {
           const obstacle = body.parts[j];
           if (!Matter.Bounds.overlaps(part.bounds, obstacle.bounds)) continue;
           const hit = Matter.Collision.collides(part, obstacle);
-          if (hit && blocks(hit)) return body;
+          if (hit && blocks(hit, part)) return body;
         }
       }
     }

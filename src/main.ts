@@ -1655,7 +1655,7 @@ function showTuckPracticeOverlay(timing: TuckPracticeTiming, won?: boolean): voi
     : `實戰節奏 · 滑步 ${CONTROL.lockDelay} 秒`;
   overlayDesc.textContent = won
     ? '直條已落到槽底。你可以原地重練，或切換滑步時間。'
-    : '等直條碰到台面，跟著畫面提示輕點右鍵一次，再讓它落到槽底。';
+    : '直條靠近台面時，朝缺口輕點右鍵一次，再讓它落到槽底。';
   btnStart.textContent = finished ? '再試一次' : '繼續練習';
   btnStart.classList.remove('hidden');
   btnTuckTiming.textContent = relaxed ? '切換到實戰節奏' : '切換到慢速練習';
@@ -1772,9 +1772,7 @@ function syncHud(): void {
     const active = snap.active;
     let hint = '等直條滑到槽底';
     if (active && Math.abs(active.x) >= 1.5) {
-      hint = active.isGrounded
-        ? `朝缺口輕點 ${active.x < 0 ? '→' : '←'} 一次`
-        : '先讓直條碰到台面';
+      hint = `靠近缺口時輕點 ${active.x < 0 ? '→' : '←'} 一次`;
     }
     if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
     hazardBanner.classList.remove('hidden', 'is-active');
