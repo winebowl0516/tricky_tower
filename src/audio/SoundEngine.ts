@@ -2,8 +2,12 @@
  * 輕量 Web Audio API 程式合成音效引擎。
  * 操作聲即時合成，招牌歡呼使用預載的短音檔。
  */
+type Cheer = 'cheer' | 'mage' | 'fae';
 export class SoundEngine {
-  private readonly calls = new Map<'cheer' | 'fall' | 'cast', Promise<AudioBuffer | null>>();
+  private cheer: Cheer = 'cheer';
+  private preview?: AudioBufferSourceNode;
+  private previewId = 0;
+  private readonly calls = new Map<Cheer | 'fall' | 'cast', Promise<AudioBuffer | null>>();
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly lastPlayed = new Map<string, number>();
@@ -66,6 +70,8 @@ export class SoundEngine {
         .then(bytes => context.decodeAudioData(bytes))
         .catch(() => null);
       this.calls.set('cheer', load(new URL('./hoo-chee.wav', import.meta.url)));
+      this.calls.set('mage', load(new URL('./mage.wav', import.meta.url)));
+      this.calls.set('fae', load(new URL('./fae.wav', import.meta.url)));
       this.calls.set('fall', load(new URL('./woo-wa.wav', import.meta.url)));
       this.calls.set('cast', load(new URL('./hey-shoo.wav', import.meta.url)));
     }
@@ -79,22 +85,33 @@ export class SoundEngine {
     return this.masterGain ?? ctx.destination;
   }
 
+  setCheer(value: string | null, preview = false): Cheer {
+    this.previewId++;
+    this.preview?.stop();
+    this.cheer = value === 'mage' || value === 'fae' ? value : 'cheer';
+    if (preview) this.playCheer(false, true);
+    return this.cheer;
+  }
+
   /** 側塞短促俏皮，封頂稍微拉長，讓起音避開落地聲。 */
-  playCheer(sealed: boolean): void {
-    this.playCall('cheer', sealed ? 0.94 : 1.08, sealed ? 0.39 : 0.31, sealed ? 0.09 : 0.045);
+  playCheer(sealed: boolean, preview = false): void {
+    const rate = this.cheer === 'cheer' ? (sealed ? 0.94 : 1.08) : 1;
+    this.playCall(this.cheer, rate, sealed ? 0.39 : 0.31, sealed ? 0.09 : 0.045, preview);
   }
 
   playSpellCall(dark: boolean): void {
     this.playCall('cast', dark ? 0.96 : 1.09, 0.33, 0.015);
   }
 
-  private playCall(key: 'cheer' | 'fall' | 'cast', rate: number, volume: number, delay: number): void {
+  private playCall(key: Cheer | 'fall' | 'cast', rate: number, volume: number, delay: number, preview = false): void {
     const ctx = this.ensureContext();
     if (!ctx || (key === 'fall' && !this.ready(ctx, 'fallCall', 1.4))) return;
+    const id = this.previewId;
     const start = ctx.currentTime + delay;
     void this.calls.get(key)?.then(buffer => {
-      if (!buffer || !this.enabled || ctx.currentTime > start + 0.15) return;
+      if (!buffer || !this.enabled || (preview ? id !== this.previewId : ctx.currentTime > start + 0.15)) return;
       const source = ctx.createBufferSource();
+      if (preview) this.preview = source;
       source.buffer = buffer;
       source.playbackRate.value = rate;
       const gain = ctx.createGain();

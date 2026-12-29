@@ -391,6 +391,12 @@
               <p>數值越小，移動越快。單點仍移動半格，鍵盤和觸控共用設定。</p>
               <label for="effect-volume">音效音量 <output id="volume-label" for="effect-volume"></output></label>
               <input id="effect-volume" type="range" min="0" max="100" step="5" value="100" />
+              <p id="cheer-hint">側塞與封頂歡呼聲 · 點選試聽並套用</p>
+              <div class="pace-buttons" role="group" aria-label="歡呼聲" aria-describedby="cheer-hint">
+                <button type="button" data-cheer="cheer">嗚啾</button>
+                <button type="button" data-cheer="mage">搞怪法師</button>
+                <button type="button" data-cheer="fae">神祕精靈</button>
+              </div>
               <div class="sound-buttons">
                 <button type="button" id="preview-sound">試聽落地聲</button>
                 <button type="button" id="reset-preferences">還原預設</button>

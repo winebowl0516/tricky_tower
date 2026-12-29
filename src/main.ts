@@ -2570,7 +2570,23 @@ function choosePace(name: string): void {
   syncTiming();
 }
 
+const cheerKey = 'tower_cheer_v1';
+const cheerButtons = preferences.querySelectorAll<HTMLButtonElement>('[data-cheer]');
+function chooseCheer(value: string | null, preview = false): void {
+  const selected = sound.setCheer(value, preview);
+  for (const button of cheerButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.cheer === selected));
+  }
+  try { localStorage.setItem(cheerKey, selected); } catch { /* 本次遊戲仍可切換 */ }
+}
+try { chooseCheer(localStorage.getItem(cheerKey)); } catch { chooseCheer(null); }
+for (const button of cheerButtons) {
+  button.addEventListener('click', () => chooseCheer(button.dataset.cheer!, true));
+}
+
 function syncVolumeControls(): void {
+  getRequiredEl('cheer-hint').textContent = sound.isEnabled()
+    ? '側塞與封頂歡呼聲 · 點選試聽並套用' : '側塞與封頂歡呼聲 · 靜音中，仍可切換';
   volumeSlider.value = sound.isEnabled() ? String(volumePercent) : '0';
   getRequiredEl('volume-label').textContent = sound.isEnabled() ? `${volumePercent}%` : '靜音';
   previewSound.disabled = !sound.isEnabled();
@@ -2606,6 +2622,7 @@ volumeSlider.addEventListener('input', () => changeVolume(volumeSlider.valueAsNu
 previewSound.addEventListener('click', () => sound.playLand(false));
 getRequiredEl('reset-preferences').addEventListener('click', () => {
   choosePace('normal');
+  chooseCheer(null);
   changeVolume(100);
 });
 preferences.addEventListener('toggle', () => {
