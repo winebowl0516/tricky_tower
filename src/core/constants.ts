@@ -322,8 +322,8 @@ export const CONTROL = {
   normalFallSpeed: 108,
   softDropSpeed: 390,
   hardDropSpeed: 1180,
-  /** 水平等速平滑移動速度（像素 / 秒），避免指數緩動造成的每步急起急停 */
-  horizontalMoveSpeed: 640,
+  /** 確認側塞成功後的自動入槽速度（像素 / 秒） */
+  tuckTravelSpeed: 640,
   rotationLerpRate: 30,
   /** 碰撞掃描最大子步進，避免高速穿透 */
   maxCollisionStep: 4,

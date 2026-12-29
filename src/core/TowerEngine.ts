@@ -111,7 +111,7 @@ const HALF_PI = Math.PI / 2;
 /**
  * 單座高塔的核心模擬引擎。
  * 特色：
- * 1. 空中階段採 Kinematic 精準操控（半格對齊、等速滑順移動、順暢旋轉、支援沿塔側滑下）。
+ * 1. 空中階段採 Kinematic 精準操控（半格即時步進、順暢旋轉、支援沿塔側滑下）。
  * 2. 碰到底座或已堆疊方塊的瞬間，以二分法精準貼合後轉為 Matter.js 平整複合剛體，避免嵌入反彈。
  * 3. 支援固定時間步長渲染插值（getSnapshot(alpha)），徹底消除 60/120/144Hz 微卡頓。
  * 4. 完全獨立於 DOM 與 Canvas，並輸出可序列化的 TowerSnapshot，方便未來串接 Firebase 聯機。
@@ -373,7 +373,7 @@ export class TowerEngine {
       return;
     }
     if (piece.tuckContact && piece.tuckContact.timeLeft > 0) return;
-    const startX = piece.targetX;
+    const startX = piece.x;
     const desired = Math.max(minCenterX, Math.min(maxCenterX, startX + dir * HALF_BLOCK));
 
     if (Math.abs(desired - startX) < 0.01) return;
@@ -393,7 +393,8 @@ export class TowerEngine {
     }
 
     if (Math.abs(bestX - startX) > 0.2) {
-      piece.targetX = bestX;
+      // 當次輸入直接完成位移，畫面與碰撞位置同步，不累積尚未走完的步數。
+      piece.x = piece.prevX = piece.targetX = bestX;
       this.events.onMove?.();
     } else if (blockedBody && !blockedBody.isStatic && piece.nudgeCooldown <= 0) {
       // 溫和推擠旁邊的動態方塊，用來撐開極細微縫隙或把微歪的方塊輕輕推正
@@ -456,6 +457,8 @@ export class TowerEngine {
     piece.targetX = this.wouldCollide(piece.kind, clampedAligned, y, nextRot, true, piece.scale)
       ? x
       : clampedAligned;
+    piece.prevX = piece.x = this.trySlideHorizontal(x, piece.targetX);
+    piece.targetX = piece.x;
     if (!ignoreLock) this.events.onRotate?.();
     return true;
   }
@@ -758,14 +761,6 @@ export class TowerEngine {
         const dir: -1 | 1 = this.magicRng.next() < 0.5 ? -1 : 1;
         this.tryRotate(dir, true);
       }
-    }
-
-    // 1. 水平等速平滑追蹤（長按時滑順無頓挫，輕按時乾脆俐落）
-    const diffX = piece.targetX - piece.x;
-    if (Math.abs(diffX) > 0.01) {
-      const maxMove = CONTROL.horizontalMoveSpeed * dt;
-      const desiredX = Math.abs(diffX) <= maxMove ? piece.targetX : piece.x + Math.sign(diffX) * maxMove;
-      piece.x = this.trySlideHorizontal(piece.x, desiredX);
     }
 
     // 2. 角度平滑補間（走最短旋轉方向）
@@ -1369,7 +1364,7 @@ export class TowerEngine {
 
   private advanceSideTuck(piece: ActivePieceState, dt: number): void {
     const distance = piece.targetX - piece.x;
-    const advance = Math.min(Math.abs(distance), CONTROL.horizontalMoveSpeed * dt);
+    const advance = Math.min(Math.abs(distance), CONTROL.tuckTravelSpeed * dt);
     const nextX = piece.x + Math.sign(distance) * advance;
     const probes = piece.scale > 1.5 ? this.probeTuckGiant : this.probeTuck;
     const obstacles = this.getObstacles();
