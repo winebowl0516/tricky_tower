@@ -107,6 +107,15 @@
       </section>
 
       <!-- 聯機等待其他玩家結算橫幅 -->
+      <nav class="watch-controls" aria-label="切換觀戰玩家">
+        <button id="watch-prev" class="icon-btn" type="button" aria-label="上一位玩家">‹</button>
+        <div>
+          <small id="watch-result"></small>
+          <strong id="watch-name" aria-live="polite"></strong>
+          <span id="watch-stat"></span>
+        </div>
+        <button id="watch-next" class="icon-btn" type="button" aria-label="下一位玩家">›</button>
+      </nav>
       <div id="spectate-banner" class="spectate-banner hidden"></div>
 
       <!-- 地圖干擾（天氣事件）預警橫幅 -->

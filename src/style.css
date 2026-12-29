@@ -1351,6 +1351,44 @@ body,
 }
 
 /* 聯機淘汰／鎖定後等待其他人結算的提示橫幅 */
+.watch-controls { display: none; }
+
+#app.watching :is(.stat-group, .next-box, .touch-controls, .hud-bottom-left,
+  .magic-hud, .magic-banner, .hazard-banner, .opponents-panel) { display: none; }
+
+#app.watching .hud-top { justify-content: flex-end; }
+
+#app.watching .watch-controls {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  position: absolute;
+  z-index: 16;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(360px, calc(100% - 24px));
+  padding: 9px;
+  background: #0f172aed;
+  border: 1px solid #7dd3fc88;
+  border-radius: 20px;
+  box-shadow: var(--glass-shadow);
+  text-align: center;
+}
+
+.watch-controls .icon-btn { width: 44px; height: 44px; font-size: 28px; }
+.watch-controls button:disabled { opacity: .28; cursor: default; }
+.watch-controls small { color: var(--text-muted); font-size: 12px; }
+.watch-controls strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fde68a;
+  font-size: 16px;
+}
+.watch-controls span { font-size: 13px; }
+
 .spectate-banner {
   position: absolute;
   top: 86px;

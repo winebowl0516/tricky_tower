@@ -97,6 +97,11 @@ const nextCanvas = getRequiredEl<HTMLCanvasElement>('next-canvas');
 const opponentsPanel = getRequiredEl<HTMLElement>('opponents-panel');
 const countdownOverlay = getRequiredEl<HTMLElement>('countdown-overlay');
 const countdownText = getRequiredEl<HTMLElement>('countdown-text');
+const watchPrev = getRequiredEl<HTMLButtonElement>('watch-prev');
+const watchNext = getRequiredEl<HTMLButtonElement>('watch-next');
+const watchName = getRequiredEl<HTMLElement>('watch-name');
+const watchStat = getRequiredEl<HTMLElement>('watch-stat');
+const watchResult = getRequiredEl<HTMLElement>('watch-result');
 const spectateBanner = getRequiredEl<HTMLElement>('spectate-banner');
 const hazardBanner = getRequiredEl<HTMLElement>('hazard-banner');
 const magicBanner = getRequiredEl<HTMLElement>('magic-banner');
@@ -665,7 +670,66 @@ function clearOpponents(): void {
   opponentsPanel.classList.add('hidden');
 }
 
+let watched: { uid: string; timestamp: number; snapshot: TowerSnapshot } | null = null;
+let watchCameraY = 0;
+
+function updateSpectator(room: RoomData, direction = 0): void {
+  if (screenState !== 'mp-spectating' || room.winnerId || room.status !== 'playing') return;
+  const candidates = getSortedPlayers(room).filter(p =>
+    p.uid !== mp.getUid() && room.snapshots?.[p.uid]?.st === 0);
+  const current = candidates.findIndex(p => p.uid === watched?.uid);
+  const index = current < 0 ? 0 : (current + direction + candidates.length) % candidates.length;
+  const player = candidates[index];
+  watchPrev.disabled = watchNext.disabled = candidates.length < 2;
+  if (!player) {
+    watched = null;
+    watchName.textContent = '等待其他玩家';
+    watchStat.textContent = '正在同步回合狀態…';
+    return;
+  }
+  const data = room.snapshots![player.uid];
+  const name = `觀戰 ${index + 1}/${candidates.length} · ${player.name}`;
+  if (watchName.textContent !== name) watchName.textContent = name;
+  const switched = watched?.uid !== player.uid;
+  if (!switched && watched?.timestamp === data.t) return;
+  const platform = room.activePlatformType ??
+    resolvePlatformChoice(room.platformType ?? 'normal', room.seed, String(room.roundId || 0));
+  const snapshot = decodeCompactSnapshot(data, room.mode, room.raceTargetMeters, platform, room.seed);
+  if (switched) watchCameraY = snapshot.cameraTargetY;
+  watched = { uid: player.uid, timestamp: data.t, snapshot };
+  watchStat.textContent = room.mode === 'puzzle'
+    ? `有效 ${snapshot.puzzleScore} 塊 · 雷射線 ${snapshot.puzzleLaserMeters.toFixed(1)} m`
+    : `❤️ × ${snapshot.lives} · 塔高 ${snapshot.heightMeters.toFixed(1)} m`;
+  const hazard = snapshot.hazard;
+  if (hazard.kind) {
+    const title = { wind: '陣風', lightning: '落雷', fog: '濃霧' }[hazard.kind];
+    watchStat.textContent += ` · ${title}${hazard.phase === 'warning' ? '預警' : ''}`;
+  }
+}
+
+function cycleSpectator(direction: number): void {
+  const room = mp.getCurrentRoom();
+  if (room && !mpMenuOpenDuringMatch) updateSpectator(room, direction);
+}
+
+watchPrev.addEventListener('click', () => cycleSpectator(-1));
+watchNext.addEventListener('click', () => cycleSpectator(1));
+window.addEventListener('keydown', event => {
+  if (screenState !== 'mp-spectating' || mpMenuOpenDuringMatch || event.defaultPrevented ||
+      event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+  const left = event.code === 'ArrowLeft' || event.code === 'KeyA';
+  if (!left && event.code !== 'ArrowRight' && event.code !== 'KeyD') return;
+  event.preventDefault();
+  if (!event.repeat) cycleSpectator(left ? -1 : 1);
+});
+
+function stopSpectating(): void {
+  watched = null;
+  appEl.classList.remove('watching');
+}
+
 function hideSpectateBanner(): void {
+  stopSpectating();
   spectateBanner.classList.add('hidden');
   spectateBanner.textContent = '';
   hazardBanner.classList.add('hidden');
@@ -1098,14 +1162,15 @@ function toggleMpMatchMenu(): void {
     overlay.classList.remove('hidden');
     overlayBadge.textContent = `🌐 房號 ${mp.getCurrentRoom()?.code ?? '----'}`;
     overlayBadge.className = 'badge';
+    const watching = screenState === 'mp-spectating';
     const settling = screenState === 'mp-settling';
     overlayTitle.textContent = settling ? '正在同步結算' : '對戰進行中';
     overlaySubtitle.textContent = settling ? '等待房主確認本回合成績' : '聯機對戰不會暫停物理模擬喔';
     overlayDesc.textContent = settling
       ? '同步完成後會顯示名次與獎盃。'
-      : '按下「返回對戰」繼續蓋塔，或選擇離開目前房間。';
+      : watching ? '使用左右方向鍵或畫面按鈕切換觀戰對象。' : '按下「返回對戰」繼續蓋塔，或選擇離開目前房間。';
     btnStart.classList.remove('hidden');
-    btnStart.textContent = '返回對戰';
+    btnStart.textContent = watching ? '返回觀戰' : '返回對戰';
     btnMpLeave.classList.remove('hidden');
   } else {
     overlay.classList.add('hidden');
@@ -1195,6 +1260,7 @@ function startRoundScene(snapshot: TowerSnapshot, ceremony?: Ceremony): void {
 
 function showMpSettling(): void {
   if (screenState === 'mp-settling' || screenState === 'mp-result') return;
+  stopSpectating();
   screenState = 'mp-settling';
   input.clearHeld();
   mpMenuOpenDuringMatch = false;
@@ -1229,16 +1295,17 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     }
     if (status === 'lost') {
       sound.playGameOver();
-      // 生存模式自己先淘汰，若尚未分出勝負則進入觀戰
+      // 生存淘汰、益智鎖分後觀戰，保留本人的結算快照。
       const room = mp.getCurrentRoom();
       if (room && !room.winnerId) {
         screenState = 'mp-spectating';
-        if (snap.mode === 'puzzle') {
-          spectateBanner.textContent = `🔒 新放的方塊超線，已鎖定成績（${snap.puzzleScore} 塊），等待其他玩家完成…`;
-        } else {
-          spectateBanner.textContent = '💥 愛心歸零已淘汰，觀戰中…';
-        }
-        spectateBanner.classList.remove('hidden');
+        input.clearHeld();
+        clearOpponents();
+        appEl.classList.add('watching');
+        watchResult.textContent = snap.mode === 'puzzle'
+          ? `你的成績已鎖定 · ${snap.puzzleScore} 塊`
+          : '你已淘汰';
+        updateSpectator(room);
       }
     }
     syncHud();
@@ -1514,7 +1581,8 @@ function handleRoomUpdate(room: RoomData | null): void {
   }
 
   // 更新對手迷你高塔
-  syncOpponents(room);
+  if (screenState === 'mp-spectating') updateSpectator(room);
+  else syncOpponents(room);
 
   // 房主確認名次與獎盃後才開啟結算，避免過早開下一局。
   const hostPresent = Boolean(room.players?.[room.hostId]);
@@ -2429,12 +2497,20 @@ function loop(now: number): void {
 
   input.update(frameDt);
 
-  if (screenState === 'playing' || screenState === 'mp-spectating') {
+  if (screenState === 'mp-spectating') {
+    // 只播放收到的高塔快照，保留自己的最終成績，不再推進本機物理。
+    const snapshot = watched?.snapshot ?? finishedLocalSnapshot;
+    if (snapshot) {
+      watchCameraY += (snapshot.cameraTargetY - watchCameraY) * (1 - Math.exp(-16 * frameDt));
+      renderer.render(watched ? { ...snapshot, cameraTargetY: watchCameraY } : snapshot,
+        frameDt, { showGuides: false, lowFx });
+    }
+  } else if (screenState === 'playing') {
     accumulator += frameDt;
     while (accumulator >= FIXED_DT) {
       engine.step(FIXED_DT);
       accumulator -= FIXED_DT;
-      if (screenState !== 'playing' && screenState !== 'mp-spectating') break;
+      if (screenState !== 'playing') break;
     }
     syncHud();
     if (mp.isInRoom() && screenState === 'playing') {
@@ -2442,7 +2518,7 @@ function loop(now: number): void {
       if (snapshot.status === 'playing') mp.publishSnapshot(snapshot);
     }
     const alpha =
-      screenState === 'playing' || screenState === 'mp-spectating' ? accumulator / FIXED_DT : 1;
+      screenState === 'playing' ? accumulator / FIXED_DT : 1;
     renderer.render(engine.getSnapshot(alpha), frameDt, { showGuides, lowFx });
   } else {
     const shouldDraw = needsIdleRedraw || (!lowFx && now - lastIdleRender >= 85);

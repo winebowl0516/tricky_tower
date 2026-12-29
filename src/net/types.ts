@@ -3,6 +3,7 @@ import type {
   DarkSpellKind,
   GameMode,
   HazardLevel,
+  HazardKind,
   PieceKind,
   PieceModifier,
   PlatformChoice,
@@ -62,6 +63,8 @@ export interface CompactSnapshot {
   a?: CompactPiece | null;
   /** 白魔法生成的浮島清單 [cx, topY] */
   is?: [number, number][];
+  /** 觀戰天氣：種類、階段、進度百分比、方向、落雷位置。 */
+  hz?: [HazardKind, 'warning' | 'active', number, -1 | 1, number];
   /** 更新時間戳 */
   t: number;
   /** 發送快照時所在的回合 */
@@ -172,6 +175,10 @@ function encodeCompactPiece(
 
 export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
   const st: 0 | 1 | 2 = snap.status === 'won' ? 1 : snap.status === 'lost' ? 2 : 0;
+  const h = snap.hazard;
+  const hz: CompactSnapshot['hz'] = snap.mode === 'survival' && h.kind && h.phase !== 'none'
+    ? [h.kind, h.phase, Math.round(h.progress * 100), h.direction, Math.round(h.strikeX)]
+    : undefined;
   const islands =
     snap.magic.islands.length > 0
       ? snap.magic.islands.map((isl): [number, number] => [Math.round(isl.cx), Math.round(isl.topY)])
@@ -211,6 +218,7 @@ export function encodeCompactSnapshot(snap: TowerSnapshot): CompactSnapshot {
           snap.active.crown
         )
       : null,
+    ...(hz ? { hz } : {}),
     ...(islands ? { is: islands } : {}),
     t: Date.now(),
   };
@@ -289,7 +297,14 @@ export function decodeCompactSnapshot(
     hazardLevel: 'off',
     platformType,
     platformSegments: getPlatformSegments(platformType, seed),
-    hazard: {
+    hazard: compact.hz ? {
+      kind: compact.hz[0],
+      phase: compact.hz[1],
+      progress: compact.hz[2] / 100,
+      direction: compact.hz[3],
+      strikeX: compact.hz[4],
+      flashAlpha: 0,
+    } : {
       kind: null,
       phase: 'none',
       progress: 0,
