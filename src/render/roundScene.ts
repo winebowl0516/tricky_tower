@@ -32,7 +32,7 @@ function pieceBounds(piece: PieceSnapshot): ViewBounds {
 export function createRoundScene(snapshot: TowerSnapshot, shared = false): RoundScene | null {
   const { mode } = snapshot;
   if (mode === 'endless' ||
-      (mode === 'race' && snapshot.status !== 'won' && snapshot.raceHoldSeconds <= 0)) return null;
+      (mode === 'race' && snapshot.status !== 'won')) return null;
 
   const bounds = { left: -BLOCK_SIZE, right: BLOCK_SIZE, top: 0, bottom: BLOCK_SIZE };
   function include(box: ViewBounds): void {
@@ -58,7 +58,7 @@ export function createRoundScene(snapshot: TowerSnapshot, shared = false): Round
   const scene: RoundScene = { mode, bounds, duration: 1.65, pieceOrder, countStep: 0 };
   if (mode === 'race') {
     bounds.top -= BLOCK_SIZE;
-    scene.duration = snapshot.raceHoldRequired;
+    scene.duration = 1.2;
   } else if (mode === 'puzzle') {
     const laserY = -snapshot.puzzleLaserMeters * PIXELS_PER_METER;
     const top = (piece: PieceSnapshot) => getPieceTopY(piece.kind, piece.y, piece.angle, piece.scale ?? 1);

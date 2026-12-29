@@ -347,7 +347,7 @@ export class TowerEngine {
     return this.seed;
   }
 
-  /** 封頂後暫停操作與計時，讓玩家觀看實際放好的方塊。 */
+  /** 達標倒數期間暫停操作與計時。 */
   private isRaceHolding(): boolean {
     return this.status === 'playing' && this.raceHoldSeconds !== null;
   }
@@ -508,7 +508,7 @@ export class TowerEngine {
       this.active.prevAngle = this.active.angle;
     }
 
-    // 1. 封頂後仍推進物理，暫停干擾並由穩定判定處理計時。
+    // 1. 達標後仍推進物理，暫停干擾並由穩定判定處理計時。
     if (this.status === 'playing') {
       if (!this.isRaceHolding()) {
         this.updateHazards(dt);
@@ -1011,10 +1011,7 @@ export class TowerEngine {
     }
     this.active = null;
     this.spawnTimer = CONTROL.spawnDelay;
-    if (sealed) {
-      this.raceHoldSeconds = 0;
-      this.resetHazardState();
-    }
+    if (sealed) this.finishRound('won', 'race_win');
   }
 
   private resetHazardState(): void {
@@ -1456,12 +1453,16 @@ export class TowerEngine {
       }
     }
 
-    // 封頂後仍逐步檢查高度與穩定度，不能靠其他高處方塊代替滑落的封頂塊。
+    // 穩定高度連續達標後才發出五格拱形蓋。
     if (this.status === 'playing' && this.config.mode === 'race') {
       if (this.raceHoldSeconds !== null) {
         this.updateRaceHold(dt);
       } else if (this.raceCrownId === null && this.heightMeters >= this.config.raceTargetMeters) {
-        this.spawnNextPiece(true);
+        this.active = null;
+        this.softDropHeld = false;
+        this.spawnTimer = 0;
+        this.raceHoldSeconds = 0;
+        this.resetHazardState();
       }
     }
 
@@ -1507,24 +1508,21 @@ export class TowerEngine {
   }
 
   private updateRaceHold(dt: number): void {
-    const crown = this.stacked.find(item => item.id === this.raceCrownId);
-    const pose = crown && this.getPieceWorldTransform(crown);
-    const slipped = !crown || !pose || !this.capAtFinish(pose.x, pose.y, pose.angle, crown.body);
     const held = this.raceHoldSeconds ?? 0;
-    if (slipped || !crown.stable || this.heightMeters < this.config.raceTargetMeters) {
-      // 只有成功的穩定倒數不列入成績，失敗時補回停表時間。
+    if (this.heightMeters < this.config.raceTargetMeters) {
+      // 失穩時補回停表時間，恢復一般出塊。
       this.elapsedSeconds += held + dt;
       this.lastHoldTickSec = -1;
-      this.raceHoldSeconds = slipped ? null : 0;
-      if (slipped) this.raceCrownId = null;
+      this.raceHoldSeconds = null;
       return;
     }
 
     this.raceHoldSeconds = held + dt;
     const remaining = RULES.raceHoldSeconds - this.raceHoldSeconds;
     if (remaining <= 1e-9) {
-      this.raceHoldSeconds = RULES.raceHoldSeconds;
-      this.finishRound('won', 'race_win');
+      this.raceHoldSeconds = null;
+      this.lastHoldTickSec = -1;
+      this.spawnNextPiece(true);
       return;
     }
     const secondsLeft = Math.ceil(remaining - 1e-9);

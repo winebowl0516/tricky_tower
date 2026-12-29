@@ -689,7 +689,7 @@ function updateModeSelectorUi(): void {
   if (selectedMode === 'race') {
     const best = records.raceBestSeconds[String(selectedRaceTarget)];
     modeRecord.textContent = best !== undefined ? `🏆 最佳通關：${formatTime(best)}` : '最佳通關：尚無紀錄';
-    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，放上金色拱形蓋後連續穩住 ${RULES.raceHoldSeconds} 秒。`;
+    overlayDesc.textContent = `把高塔穩定疊過 ${selectedRaceTarget}m，連續穩住 ${RULES.raceHoldSeconds} 秒，再放上金色拱形蓋獲勝。`;
   } else if (selectedMode === 'survival') {
     modeRecord.textContent =
       records.survivalBestMeters > 0
@@ -1344,7 +1344,7 @@ function startRoundScene(snapshot: TowerSnapshot, ceremony?: Ceremony): void {
     const remaining = ceremony.startAt + scene.duration * 1000 - mp.getServerNow();
     btnMpNextRound.disabled = btnMpBackRoom.disabled = remaining > -ceremony.awardSeconds * 1000;
     if (remaining > 0) setRoundSceneView(true);
-  } else if (scene.mode !== 'race' && !reducedMotion) setRoundSceneView(true);
+  } else if (!reducedMotion) setRoundSceneView(true);
 }
 
 function showMpSettling(): void {
@@ -1987,11 +1987,11 @@ function syncHud(): void {
 
   // 益智模式用同一個提示位置顯示掉落懲罰。
   const h = snap.hazard;
-  const checkingCrown = snap.mode === 'race' && !snap.active && snap.stacked.some(piece => piece.crown);
-  if (screenState === 'playing' && (checkingCrown || (snap.active?.crown && h.phase === 'none'))) {
+  const holding = snap.mode === 'race' && snap.raceHoldSeconds > 0;
+  if (screenState === 'playing' && (holding || (snap.active?.crown && h.phase === 'none'))) {
     const hint = snap.raceHoldSeconds > 0
       ? `🏁 穩住塔頂 · 還有 ${(Math.ceil((snap.raceHoldRequired - snap.raceHoldSeconds) * 10 - 1e-9) / 10).toFixed(1)} 秒`
-      : checkingCrown ? '🏁 等待塔頂穩定' : '🏁 把金色方塊放到塔頂';
+      : '🏁 放上五格金色拱形蓋即可獲勝';
     if (hazardBanner.textContent !== hint) hazardBanner.textContent = hint;
     hazardBanner.classList.remove('hidden', 'is-active');
   } else if (screenState === 'playing' && snap.mode === 'puzzle' && snap.droppedCount > 0 &&

@@ -1,4 +1,4 @@
-import type { RoomData } from './types';
+import { COMPACT_CROWN_FLAG, type RoomData } from './types';
 
 /** 即時名次和房主結算共用排序，避免各端因名單順序不同而判出不同勝負。 */
 export function rankRound(room: RoomData) {
@@ -24,7 +24,8 @@ export function rankRound(room: RoomData) {
       const fy = finished(b.uid);
       if (fx !== fy) return fx ? -1 : 1;
       if (fx) return x.t - y.t || tie;
-      return Number(y?.rh > 0) - Number(x?.rh > 0) || height || tie;
+      const progress = (s: typeof x) => ((s?.a?.[4] ?? 0) & COMPACT_CROWN_FLAG) ? 2 : s?.rh > 0 ? 1 : 0;
+      return progress(y) - progress(x) || height || tie;
     }
     if (room.mode === 'puzzle') {
       const score = (y?.sc ?? 0) - (x?.sc ?? 0);

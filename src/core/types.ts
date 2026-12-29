@@ -194,9 +194,9 @@ export interface TowerSnapshot {
   elapsedSeconds: number;
   /** 競速模式目標高度（公尺） */
   raceTargetMeters: number;
-  /** 競速封頂後已連續穩定的時間 */
+  /** 競速達標後已連續穩定的時間 */
   raceHoldSeconds: number;
-  /** 競速封頂後所需的穩定時間 */
+  /** 競速達標後所需的穩定時間 */
   raceHoldRequired: number;
   /** 生存模式剩餘愛心 */
   lives: number;

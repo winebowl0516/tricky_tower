@@ -86,7 +86,7 @@ export class MultiplayerManager {
   private lastPublishAt = 0;
   private lastPublishedStatus: string | null = null;
   private lastPublishedLives = -1;
-  private lastPublishedRacePhase: 'crown' | 'sealed' | null = null;
+  private lastPublishedRacePhase: 'crown' | 'holding' | null = null;
   /** 房主本地鎖，避免在非同步寫入完成前對同一回合重複頒獎 */
   private localAwardedRoundId = -1;
 
@@ -378,7 +378,7 @@ export class MultiplayerManager {
     const now = performance.now();
     const statusChanged = snapshot.status !== this.lastPublishedStatus;
     const livesChanged = snapshot.lives !== this.lastPublishedLives;
-    const racePhase = snapshot.raceHoldSeconds > 0 ? 'sealed' : snapshot.active?.crown ? 'crown' : null;
+    const racePhase = snapshot.raceHoldSeconds > 0 ? 'holding' : snapshot.active?.crown ? 'crown' : null;
     const racePhaseChanged = racePhase !== this.lastPublishedRacePhase;
 
     if (!force && !statusChanged && !livesChanged && !racePhaseChanged && now - this.lastPublishAt < PUBLISH_INTERVAL_MS) {

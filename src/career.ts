@@ -37,7 +37,7 @@ function save(data: Career): void {
 }
 
 const milestones = [
-  ['cleanRace', '🏁', '零失誤封頂', '競速零掉塊，封頂穩住 3 秒', 1],
+  ['cleanRace', '🏁', '零失誤封頂', '競速零掉塊，穩住 3 秒後封頂', 1],
   ['tuck', '🧩', '極限塞塊', '從側面塞入缺口並在裡面落地', 1],
   ['survivalHeight', '🛡️', '屹立不搖', '生存單局穩定塔高達 10 公尺', 10],
   ['puzzleBlocks', '💎', '寸土寸金', '益智單局結算有 10 塊有效方塊', 10],

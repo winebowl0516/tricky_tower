@@ -45,7 +45,7 @@ export interface CompactSnapshot {
   bh: number;
   /** 剩餘愛心（生存模式） */
   l: number;
-  /** 競速封頂後已連續穩定的時間（2 位小數） */
+  /** 競速達標後已連續穩定的時間（2 位小數） */
   rh: number;
   /** 益智模式雷射線高度（1 位小數） */
   pl?: number;

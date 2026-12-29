@@ -176,7 +176,7 @@ export const PHYSICS = {
 export const RULES = {
   /** 競速模式可選目標高度（公尺） */
   raceTargets: [15, 25, 40] as const,
-  /** 競速封頂後需連續穩定的時間（秒） */
+  /** 競速達標後需連續穩定的時間（秒） */
   raceHoldSeconds: 3,
   /** 生存模式初始愛心數 */
   survivalLives: 3,
