@@ -2,8 +2,13 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Tricky Tower｜奇巧高塔</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -86,10 +91,10 @@
           <code id="hud-seed">------</code>
         </div>
         <div class="controls-hint">
-          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 半格移動／微推</span>
-          <span><kbd>↑</kbd><kbd>W</kbd> / <kbd>Z</kbd><kbd>Q</kbd> 旋轉</span>
-          <span><kbd>↓</kbd><kbd>S</kbd> 加速</span>
-          <span><kbd>Space</kbd> 急墜</span>
+          <span id="hint-key-move"><kbd>←</kbd><kbd>→</kbd> 半格移動／微推</span>
+          <span id="hint-key-rot"><kbd>↑</kbd> / <kbd>Z</kbd> 旋轉</span>
+          <span id="hint-key-down"><kbd>↓</kbd> 加速</span>
+          <span id="hint-key-drop"><kbd>Space</kbd> 急墜</span>
           <span id="hint-magic" class="hidden"><kbd>E</kbd> 白魔 <kbd>C</kbd> 黑魔</span>
           <span><kbd>R</kbd> 重來</span>
         </div>
@@ -214,6 +219,14 @@
               </div>
             </div>
 
+            <div id="solo-magic-row" class="race-targets">
+              <span class="race-label">魔法練習</span>
+              <div class="race-pills">
+                <button class="solo-magic-pill active" data-solo-magic="off" type="button">🚫 關閉（計榜）</button>
+                <button class="solo-magic-pill" data-solo-magic="on" type="button" title="單人體驗黑白魔法（每 4m 充能，黑魔法會套用於自身，不計入排行榜與成就）">🪄 開啟（不計榜）</button>
+              </div>
+            </div>
+
             <div id="mode-record" class="mode-record">最佳通關：尚無紀錄</div>
           </div>
 
@@ -236,10 +249,10 @@
 
           <!-- 3. 多人房間等待室 -->
           <div id="mp-room-panel" class="mp-panel hidden">
-            <div class="room-code-box" id="room-code-copy" title="點擊複製房號">
-              <span class="room-code-label">房號（點擊複製）</span>
+            <div class="room-code-box" id="room-code-copy" title="點擊複製房間邀請連結">
+              <span class="room-code-label">房號（點擊複製邀請連結）</span>
               <strong id="room-code-display">----</strong>
-              <span id="room-copy-hint" class="room-copy-hint">分享給朋友即可加入</span>
+              <span id="room-copy-hint" class="room-copy-hint">複製連結分享給朋友即可一鍵加入</span>
             </div>
 
             <div id="mp-host-config" class="mp-host-config">
@@ -398,11 +411,21 @@
               <p>數值越小，移動越快。單點仍移動半格，鍵盤和觸控共用設定。</p>
               <label for="effect-volume">音效音量 <output id="volume-label" for="effect-volume"></output></label>
               <input id="effect-volume" type="range" min="0" max="100" step="5" value="100" />
+              <label for="bgm-volume">背景音樂（BGM） <output id="bgm-volume-label" for="bgm-volume"></output></label>
+              <input id="bgm-volume" type="range" min="0" max="100" step="5" value="45" />
               <p id="cheer-hint">側塞與封頂歡呼聲 · 點選試聽並套用</p>
               <div class="pace-buttons" role="group" aria-label="歡呼聲" aria-describedby="cheer-hint">
                 <button type="button" data-cheer="cheer">嗚啾</button>
                 <button type="button" data-cheer="mage">搞怪法師</button>
                 <button type="button" data-cheer="fae">神祕精靈</button>
+              </div>
+              <div class="pace-buttons" style="margin-top:8px">
+                <button type="button" id="btn-touch-gestures" aria-pressed="false">手機畫布滑動手勢 · 關閉</button>
+              </div>
+              <p>開啟後，在手機上可直接左右滑動畫布移動、輕點旋轉、慢拉加速、快甩急墜。</p>
+              <div class="keybind-section">
+                <span class="keybind-title">自訂鍵位（點擊按鈕後按下新鍵，Esc 取消）</span>
+                <div id="keybind-grid" class="keybind-grid"></div>
               </div>
               <div class="sound-buttons">
                 <button type="button" id="preview-sound">試聽落地聲</button>

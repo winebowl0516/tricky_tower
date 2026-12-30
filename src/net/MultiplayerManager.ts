@@ -365,6 +365,21 @@ export class MultiplayerManager {
     }
   }
 
+  /** 預先判斷本幀是否需要建立並推送快照，避免節流期間白白產出完整快照 */
+  shouldPublishSnapshot(meta: {
+    status: TowerSnapshot['status'];
+    lives: number;
+    racePhase: 'crown' | 'holding' | null;
+  }): boolean {
+    if (!this.currentCode || !this.uid) return false;
+    if (this.currentRoom?.status !== 'playing') return false;
+    if (this.reconnecting) return meta.status !== 'playing';
+    const statusChanged = meta.status !== this.lastPublishedStatus;
+    const livesChanged = meta.lives !== this.lastPublishedLives;
+    const racePhaseChanged = meta.racePhase !== this.lastPublishedRacePhase;
+    return statusChanged || livesChanged || racePhaseChanged || performance.now() - this.lastPublishAt >= PUBLISH_INTERVAL_MS;
+  }
+
   /** 節流推送自己的高塔快照（重要狀態改變時會立即推送） */
   publishSnapshot(snapshot: TowerSnapshot, force = false): void {
     if (!this.currentCode || !this.uid) return;

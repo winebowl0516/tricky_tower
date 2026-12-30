@@ -536,6 +536,25 @@ export class TowerEngine {
     this.evaluateTower(dt);
   }
 
+  /** 供多人同步節流預檢用的輕量狀態（避免每幀重複產生完整快照與落點掃描） */
+  getPublishMeta(): {
+    status: RoundStatus;
+    lives: number;
+    racePhase: 'crown' | 'holding' | null;
+  } {
+    const racePhase =
+      (this.raceHoldSeconds ?? 0) > 0
+        ? 'holding'
+        : this.active && this.active.id === this.raceCrownId
+          ? 'crown'
+          : null;
+    return {
+      status: this.status,
+      lives: this.lives,
+      racePhase,
+    };
+  }
+
   /**
    * 取得目前整座塔的快照。
    * @param alpha 固定時間步長渲染插值係數（0~1，預設 1 為最新物理狀態；Firebase 同步請傳 1）

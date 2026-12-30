@@ -387,6 +387,7 @@ body,
 .race-pill.active,
 .hazard-pill.active,
 .platform-pill.active,
+.solo-magic-pill.active,
 .mp-hazard-pill.active,
 .mp-platform-pill.active,
 .mp-magic-pill.active,
@@ -400,6 +401,7 @@ body,
 
 .hazard-pill,
 .platform-pill,
+.solo-magic-pill,
 .mp-hazard-pill,
 .mp-platform-pill,
 .mp-magic-pill,
@@ -418,6 +420,7 @@ body,
 }
 
 .platform-pill,
+.solo-magic-pill,
 .mp-platform-pill,
 .lb-platform-pill {
   padding: 4px 8px;
@@ -1595,6 +1598,12 @@ input:focus-visible {
   touch-action: none;
 }
 
+.touch-btn {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .touch-btn:active {
   transform: scale(0.92);
   background: rgba(56, 189, 248, 0.45);
@@ -2077,6 +2086,40 @@ input:focus-visible {
 }
 .preferences-body button:disabled { opacity: .5; cursor: default; }
 .preferences-body button:not(:disabled):hover { background: #38bdf82e; }
+.keybind-section { margin-top: 10px; }
+.keybind-title {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.keybind-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.keybind-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px !important;
+  font-size: 12px !important;
+}
+.keybind-btn kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fef08a;
+  font-family: 'Fredoka', monospace;
+  font-size: 11px;
+}
+.keybind-btn.listening {
+  border-color: rgba(250, 204, 21, 0.9) !important;
+  background: rgba(250, 204, 21, 0.22) !important;
+  color: #fef08a !important;
+}
 
 #career-panel {
   margin-top: 16px;

@@ -1,0 +1,19 @@
+{
+  "name": "Tricky Tower｜奇巧高塔",
+  "short_name": "奇巧高塔",
+  "description": "2D 物理疊高塔網頁遊戲，支援單人四模式、每日挑戰、黑白魔法與即時多人聯機對戰。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,4 +1,9 @@
 import { CONTROL } from '../core/constants';
+import {
+  cloneDefaultKeybinds,
+  resolveActionForCode,
+  type KeybindMap,
+} from './keybinds';
 
 type HeldAction = 'left' | 'right' | 'down';
 
@@ -26,12 +31,41 @@ export class InputManager {
   private interval: number = CONTROL.arrInterval;
   private repeatIn = 0;
   private softDropHeld = false;
+  private keybinds: KeybindMap = cloneDefaultKeybinds();
+  private capturingKeybind = false;
+  private touchGesturesEnabled = false;
+  private gestureState: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    anchorX: number;
+    startTime: number;
+    moved: boolean;
+    softDropping: boolean;
+    hardDropped: boolean;
+  } | null = null;
 
   constructor(private readonly callbacks: InputCallbacks) {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.clearHeld);
     this.bindTouchButtons();
+    this.bindCanvasGestures();
+  }
+
+  setKeybinds(binds: KeybindMap): void {
+    this.keybinds = { ...binds };
+    this.clearHeld();
+  }
+
+  setCapturingKeybind(capturing: boolean): void {
+    this.capturingKeybind = capturing;
+    if (capturing) this.clearHeld();
+  }
+
+  setTouchGesturesEnabled(enabled: boolean): void {
+    this.touchGesturesEnabled = enabled;
+    if (!enabled) this.cancelGesture();
   }
 
   setRepeatTiming(delayMs: number, intervalMs: number): void {
@@ -88,9 +122,18 @@ export class InputManager {
     this.held.clear();
     this.activeDir = 0;
     this.setSoftDrop(false);
+    this.cancelGesture();
   };
 
+  private cancelGesture(): void {
+    if (this.gestureState?.softDropping) {
+      this.releaseHeld(`gesture:${this.gestureState.pointerId}`);
+    }
+    this.gestureState = null;
+  }
+
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (this.capturingKeybind) return;
     const { code, repeat } = event;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
@@ -111,24 +154,40 @@ export class InputManager {
       if (confirmKey && !repeat) this.callbacks.onConfirm();
       return;
     }
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) {
+    const action = resolveActionForCode(this.keybinds, code);
+    if (action || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) {
       event.preventDefault();
     }
-    if (repeat) return;
+    if (repeat || !action) return;
 
-    if (code === 'ArrowLeft' || code === 'KeyA') this.pressHeld(code, 'left');
-    else if (code === 'ArrowRight' || code === 'KeyD') this.pressHeld(code, 'right');
-    else if (code === 'ArrowDown' || code === 'KeyS') this.pressHeld(code, 'down');
-    else if (code === 'ArrowUp' || code === 'KeyW' || code === 'KeyX') this.callbacks.onRotate(1);
-    else if (code === 'KeyZ' || code === 'KeyQ') this.callbacks.onRotate(-1);
-    else if (code === 'Space') this.callbacks.onHardDrop();
-    else if (code === 'KeyE' || code === 'Digit1' || code === 'ShiftLeft') this.callbacks.onCastLight();
-    else if (code === 'KeyC' || code === 'Digit2' || code === 'ShiftRight') this.callbacks.onCastDark();
+    if (action === 'left' || action === 'right' || action === 'down') {
+      this.pressHeld(code, action);
+    } else if (action === 'rotateCW') {
+      this.callbacks.onRotate(1);
+    } else if (action === 'rotateCCW') {
+      this.callbacks.onRotate(-1);
+    } else if (action === 'hardDrop') {
+      this.callbacks.onHardDrop();
+    } else if (action === 'castLight') {
+      this.callbacks.onCastLight();
+    } else if (action === 'castDark') {
+      this.callbacks.onCastDark();
+    }
   };
 
   private readonly handleKeyUp = (event: KeyboardEvent): void => {
     this.releaseHeld(event.code);
   };
+
+  private vibrate(ms: number): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch {
+      // 忽略不支援震動的瀏覽器環境
+    }
+  }
 
   private bindTouchButtons(): void {
     const buttons = document.querySelectorAll<HTMLButtonElement>('[data-action]');
@@ -139,12 +198,24 @@ export class InputManager {
         event.preventDefault();
         button.setPointerCapture(event.pointerId);
         if (action === 'left' || action === 'right' || action === 'down') {
+          this.vibrate(6);
           this.pressHeld(`pointer:${event.pointerId}`, action);
-        } else if (action === 'rotateCW') this.callbacks.onRotate(1);
-        else if (action === 'rotateCCW') this.callbacks.onRotate(-1);
-        else if (action === 'hardDrop') this.callbacks.onHardDrop();
-        else if (action === 'castLight') this.callbacks.onCastLight();
-        else if (action === 'castDark') this.callbacks.onCastDark();
+        } else if (action === 'rotateCW') {
+          this.vibrate(8);
+          this.callbacks.onRotate(1);
+        } else if (action === 'rotateCCW') {
+          this.vibrate(8);
+          this.callbacks.onRotate(-1);
+        } else if (action === 'hardDrop') {
+          this.vibrate(16);
+          this.callbacks.onHardDrop();
+        } else if (action === 'castLight') {
+          this.vibrate(14);
+          this.callbacks.onCastLight();
+        } else if (action === 'castDark') {
+          this.vibrate(14);
+          this.callbacks.onCastDark();
+        }
       });
 
       const release = (event: PointerEvent) => this.releaseHeld(`pointer:${event.pointerId}`);
@@ -152,5 +223,86 @@ export class InputManager {
       button.addEventListener('pointercancel', release);
       button.addEventListener('lostpointercapture', release);
     });
+  }
+
+  /** 行動裝置可選的畫布滑動手勢：左右滑半格移動、輕點旋轉、慢拉加速、快甩急墜 */
+  private bindCanvasGestures(): void {
+    const canvas = document.getElementById('game-canvas');
+    if (!canvas) return;
+    const STEP_PX = 28;
+    const SOFT_DROP_Y = 38;
+    const HARD_DROP_Y = 78;
+    const TAP_MAX_PX = 14;
+    const TAP_MAX_MS = 260;
+
+    canvas.addEventListener('pointerdown', (event) => {
+      if (!this.touchGesturesEnabled || event.pointerType !== 'touch' || !this.callbacks.isPlaying()) return;
+      if (this.gestureState) return;
+      event.preventDefault();
+      this.gestureState = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        anchorX: event.clientX,
+        startTime: performance.now(),
+        moved: false,
+        softDropping: false,
+        hardDropped: false,
+      };
+    }, { passive: false });
+
+    canvas.addEventListener('pointermove', (event) => {
+      const g = this.gestureState;
+      if (!g || g.pointerId !== event.pointerId || !this.callbacks.isPlaying()) return;
+      event.preventDefault();
+
+      const dxFromAnchor = event.clientX - g.anchorX;
+      if (Math.abs(dxFromAnchor) >= STEP_PX) {
+        const steps = Math.trunc(dxFromAnchor / STEP_PX);
+        const dir: -1 | 1 = steps > 0 ? 1 : -1;
+        for (let i = 0; i < Math.abs(steps); i++) {
+          this.callbacks.onMove(dir);
+        }
+        g.anchorX += steps * STEP_PX;
+        g.moved = true;
+        this.vibrate(5);
+      }
+
+      const totalDy = event.clientY - g.startY;
+      const totalDx = Math.abs(event.clientX - g.startX);
+      if (totalDy > SOFT_DROP_Y && totalDy > totalDx * 1.15 && !g.softDropping) {
+        g.softDropping = true;
+        g.moved = true;
+        this.pressHeld(`gesture:${g.pointerId}`, 'down');
+      } else if (totalDy <= SOFT_DROP_Y * 0.6 && g.softDropping) {
+        g.softDropping = false;
+        this.releaseHeld(`gesture:${g.pointerId}`);
+      }
+    }, { passive: false });
+
+    const endGesture = (event: PointerEvent, cancelled: boolean) => {
+      const g = this.gestureState;
+      if (!g || g.pointerId !== event.pointerId) return;
+      if (g.softDropping) {
+        this.releaseHeld(`gesture:${g.pointerId}`);
+      }
+      this.gestureState = null;
+      if (cancelled || !this.callbacks.isPlaying()) return;
+
+      const dt = performance.now() - g.startTime;
+      const totalDx = event.clientX - g.startX;
+      const totalDy = event.clientY - g.startY;
+
+      if (!g.moved && Math.hypot(totalDx, totalDy) <= TAP_MAX_PX && dt <= TAP_MAX_MS) {
+        this.vibrate(8);
+        this.callbacks.onRotate(1);
+      } else if (totalDy >= HARD_DROP_Y && totalDy > Math.abs(totalDx) * 1.4 && dt <= 240 && !g.hardDropped) {
+        this.vibrate(16);
+        this.callbacks.onHardDrop();
+      }
+    };
+
+    canvas.addEventListener('pointerup', (e) => endGesture(e, false));
+    canvas.addEventListener('pointercancel', (e) => endGesture(e, true));
   }
 }

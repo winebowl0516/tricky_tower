@@ -10,6 +10,7 @@ import { RemoteView } from './render/RemoteView';
 import { showMedals } from './render/medals';
 import { rankRound } from './net/ranking';
 import './style.css';
+import { BgmPlayer } from './audio/BgmPlayer';
 import { SoundEngine } from './audio/SoundEngine';
 import { challengeParams, getDailyChallenge, normalizeSeed, parseChallenge, type ChallengeConfig } from './core/challenge';
 import {
@@ -33,6 +34,17 @@ import type {
   TowerSnapshot,
 } from './core/types';
 import { InputManager } from './input/InputManager';
+import {
+  assignKeybind,
+  cloneDefaultKeybinds,
+  formatKeyCode,
+  KEYBIND_LABELS,
+  loadKeybinds,
+  RESERVED_KEY_CODES,
+  saveKeybinds,
+  type BindableAction,
+  type KeybindMap,
+} from './input/keybinds';
 import {
   isGoogleUser,
   onAuthChange,
@@ -255,6 +267,7 @@ const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-
 const racePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.race-pill'));
 const hazardPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.hazard-pill'));
 const platformPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.platform-pill'));
+const soloMagicPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.solo-magic-pill'));
 const mpModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-mode-tab'));
 const mpRacePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-race-pill'));
 const mpTrophyPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-trophy-pill'));
@@ -268,6 +281,7 @@ let magicBannerTimer: number | null = null;
 let puzzleDropNoticeUntil = 0;
 
 const sound = new SoundEngine(loadPreference(STORAGE_SOUND_KEY, true));
+const bgm = new BgmPlayer();
 const renderer = new TowerRenderer(canvas);
 renderer.skin = loadSkin();
 const opponentViews = new Map<string, OpponentView>();
@@ -315,7 +329,12 @@ let currentAuthUid: string | null = null;
 let stopOwner: (() => void) | undefined;
 let developer = false;
 let unlimited = false;
+let soloMagicPractice = false;
 const magicToggle = getRequiredEl<HTMLButtonElement>('owner-magic');
+
+function isSoloMagicActive(): boolean {
+  return DEBUG_MAGIC || unlimited || soloMagicPractice;
+}
 
 function syncOwnerTools(): void {
   getRequiredEl('owner-title').classList.toggle('hidden', !developer);
@@ -323,8 +342,12 @@ function syncOwnerTools(): void {
   magicToggle.setAttribute('aria-pressed', String(unlimited));
   magicToggle.textContent = '單人無限魔法 · ' + (unlimited ? '開啟' : '關閉');
   if (screenState === 'menu') {
-    dailyPanel.classList.toggle('hidden', unlimited || DEBUG_MAGIC);
-    btnStart.textContent = unlimited ? '開始練習（無限魔法）' : '開始練習';
+    dailyPanel.classList.toggle('hidden', isSoloMagicActive());
+    btnStart.textContent = unlimited
+      ? '開始練習（無限魔法）'
+      : soloMagicPractice
+        ? '開始練習（魔法練習）'
+        : '開始練習';
   }
 }
 
@@ -542,6 +565,7 @@ function applyLowFx(enabled: boolean): void {
 
 function syncPreferenceButtons(): void {
   btnSound.textContent = sound.isEnabled() ? '🔊' : '🔇';
+  bgm.setMasterEnabled(sound.isEnabled());
   syncVolumeControls();
   btnSound.setAttribute('aria-pressed', String(sound.isEnabled()));
   btnGuides.classList.toggle('active', showGuides);
@@ -713,6 +737,9 @@ function updateModeSelectorUi(): void {
   });
   platformPills.forEach((pill) => {
     pill.classList.toggle('active', pill.dataset.platform === selectedPlatform);
+  });
+  soloMagicPills.forEach((pill) => {
+    pill.classList.toggle('active', (pill.dataset.soloMagic === 'on') === soloMagicPractice);
   });
 
   raceTargetRow.classList.toggle('hidden', selectedMode !== 'race');
@@ -895,8 +922,8 @@ function handleCastDark(): void {
     return;
   }
 
-  // 單人 ?debugMagic=1 測試模式：黑魔法直接套用在自己身上方便試手感
-  if (DEBUG_MAGIC || unlimited) {
+  // 單人魔法練習／測試模式：黑魔法直接套用在自己身上方便試手感
+  if (isSoloMagicActive()) {
     const spell = engine.castDarkSpell();
     if (!spell) return;
     sound.playSpellCall(true);
@@ -905,7 +932,8 @@ function handleCastDark(): void {
     sound.playDarkSpellHit();
     renderer.triggerShake(4.5);
     const meta = DARK_SPELL_META[spell];
-    showMagicBanner(`${meta.icon} [測試] 自己中了「${meta.name}」！`, 'dark');
+    const tag = DEBUG_MAGIC || unlimited ? '[測試]' : '[練習]';
+    showMagicBanner(`${meta.icon} ${tag} 自己中了「${meta.name}」！`, 'dark');
   }
 }
 
@@ -950,7 +978,7 @@ function showMenu(): void {
   preferences.classList.remove('hidden');
   playGuide.classList.remove('hidden');
   syncOwnerTools();
-  if (!DEBUG_MAGIC && !unlimited) {
+  if (!isSoloMagicActive()) {
     updateDailyPanel();
     dailyPanel.classList.remove('hidden');
   }
@@ -1164,7 +1192,23 @@ function renderLeaderboardEntries(entries: LeaderboardEntry[], boardId: BaseBoar
   });
 }
 
+function syncPersonalBestGuide(): void {
+  if (mp.isInRoom() || isSoloMagicActive()) {
+    renderer.personalBestMeters = null;
+    return;
+  }
+  const cfg = engine.getConfig();
+  if (cfg.mode === 'survival' && records.survivalBestMeters > 0) {
+    renderer.personalBestMeters = records.survivalBestMeters;
+  } else if (cfg.mode === 'endless' && records.endlessBestMeters > 0) {
+    renderer.personalBestMeters = records.endlessBestMeters;
+  } else {
+    renderer.personalBestMeters = null;
+  }
+}
+
 function showMpLobby(): void {
+  renderer.personalBestMeters = null;
   clearRoundScene();
   screenState = 'mp-lobby';
   mpMenuOpenDuringMatch = false;
@@ -1924,7 +1968,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     && config.hazardLevel === daily.config.hazardLevel
     && (config.mode !== 'race' || config.raceTargetMeters === daily.config.raceTargetMeters);
   if (useNewRandomSeed || screenState === 'menu' || !activeDailyDate) {
-    activeDailyDate = !DEBUG_MAGIC && !unlimited && matchesDaily ? daily.date : null;
+    activeDailyDate = !isSoloMagicActive() && matchesDaily ? daily.date : null;
   }
   engine.reset(nextSeed, {
     mode: config.mode,
@@ -1932,8 +1976,9 @@ function startSoloRound(useNewRandomSeed: boolean): void {
     maxLives: RULES.survivalLives,
     hazardLevel: config.hazardLevel,
     platformType: config.platformType,
-    magicEnabled: DEBUG_MAGIC || unlimited,
+    magicEnabled: isSoloMagicActive(),
   });
+  syncPersonalBestGuide();
   if (unlimited) engine.grantDebugMagic();
   lastNextKind = null;
   brokeRecordThisRound = false;
@@ -2188,8 +2233,9 @@ function previewSelectedMode(rerollSeed = false): void {
     maxLives: RULES.survivalLives,
     hazardLevel: selectedMode === 'puzzle' ? 'off' : selectedHazard,
     platformType: resolvePlatformChoice(selectedPlatform, previewSeed),
-    magicEnabled: DEBUG_MAGIC || unlimited,
+    magicEnabled: isSoloMagicActive(),
   });
+  syncPersonalBestGuide();
   lastNextKind = null;
   updateModeSelectorUi();
   syncHud();
@@ -2247,6 +2293,16 @@ platformPills.forEach((pill) => {
     if (isSame && !(isRandomChoice && inputSeed.value.trim().length === 0)) return;
     selectedPlatform = plat;
     previewSelectedMode(isRandomChoice && inputSeed.value.trim().length === 0);
+  });
+});
+
+soloMagicPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const enabled = pill.dataset.soloMagic === 'on';
+    if (enabled === soloMagicPractice) return;
+    soloMagicPractice = enabled;
+    syncOwnerTools();
+    previewSelectedMode();
   });
 });
 
@@ -2621,14 +2677,15 @@ btnMpLeave.addEventListener('click', async () => {
 roomCodeCopy.addEventListener('click', async () => {
   const code = mp.getCurrentRoom()?.code;
   if (!code) return;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
   try {
-    await navigator.clipboard.writeText(code);
-    roomCopyHint.textContent = '✅ 已複製房號！';
+    await navigator.clipboard.writeText(inviteUrl);
+    roomCopyHint.textContent = `✅ 已複製邀請連結（房號 ${code}）！`;
     setTimeout(() => {
-      roomCopyHint.textContent = '分享給朋友即可加入';
-    }, 1800);
+      roomCopyHint.textContent = '複製連結分享給朋友即可一鍵加入';
+    }, 2200);
   } catch {
-    roomCopyHint.textContent = `請手動複製：${code}`;
+    roomCopyHint.textContent = `請手動複製房號：${code}`;
   }
 });
 
@@ -2643,6 +2700,9 @@ btnRestart.addEventListener('click', restartSoloRound);
 const delaySlider = getRequiredEl<HTMLInputElement>('repeat-delay');
 const gapSlider = getRequiredEl<HTMLInputElement>('repeat-gap');
 const volumeSlider = getRequiredEl<HTMLInputElement>('effect-volume');
+const bgmVolumeSlider = getRequiredEl<HTMLInputElement>('bgm-volume');
+const btnTouchGestures = getRequiredEl<HTMLButtonElement>('btn-touch-gestures');
+const keybindGrid = getRequiredEl<HTMLElement>('keybind-grid');
 const previewSound = getRequiredEl<HTMLButtonElement>('preview-sound');
 const paceButtons = preferences.querySelectorAll<HTMLButtonElement>('[data-pace]');
 const paces: Record<string, number[]> = {
@@ -2707,6 +2767,10 @@ function syncVolumeControls(): void {
     ? '側塞與封頂歡呼聲 · 點選試聽並套用' : '側塞與封頂歡呼聲 · 靜音中，仍可切換';
   volumeSlider.value = sound.isEnabled() ? String(volumePercent) : '0';
   getRequiredEl('volume-label').textContent = sound.isEnabled() ? `${volumePercent}%` : '靜音';
+  const bgmVol = bgm.getVolume();
+  bgmVolumeSlider.value = String(bgmVol);
+  getRequiredEl('bgm-volume-label').textContent =
+    !sound.isEnabled() ? '總靜音中' : bgmVol > 0 ? `${bgmVol}%` : '關閉';
   previewSound.disabled = !sound.isEnabled();
 }
 
@@ -2727,6 +2791,86 @@ readSlider(gapSlider);
 syncTiming();
 let volumePercent = readSlider(volumeSlider) || 100;
 sound.setVolume(volumePercent);
+const initialBgmVol = readSlider(bgmVolumeSlider);
+bgm.setVolume(initialBgmVol);
+bgm.setEnabled(initialBgmVol > 0);
+bgm.setMasterEnabled(sound.isEnabled());
+
+const STORAGE_GESTURES_KEY = 'tricky_tower_touch_gestures';
+let touchGesturesEnabled = loadPreference(STORAGE_GESTURES_KEY, false);
+function syncTouchGestures(): void {
+  input.setTouchGesturesEnabled(touchGesturesEnabled);
+  btnTouchGestures.setAttribute('aria-pressed', String(touchGesturesEnabled));
+  btnTouchGestures.textContent = '手機畫布滑動手勢 · ' + (touchGesturesEnabled ? '開啟' : '關閉');
+}
+syncTouchGestures();
+btnTouchGestures.addEventListener('click', () => {
+  touchGesturesEnabled = !touchGesturesEnabled;
+  savePreference(STORAGE_GESTURES_KEY, touchGesturesEnabled);
+  syncTouchGestures();
+});
+
+let currentKeybinds: KeybindMap = loadKeybinds();
+let listeningAction: BindableAction | null = null;
+const KEYBIND_ORDER: readonly BindableAction[] = [
+  'left',
+  'right',
+  'rotateCW',
+  'rotateCCW',
+  'down',
+  'hardDrop',
+  'castLight',
+  'castDark',
+];
+
+function syncKeybindUi(): void {
+  input.setKeybinds(currentKeybinds);
+  const k = (a: BindableAction) => escapeHtml(formatKeyCode(currentKeybinds[a]));
+  getRequiredEl('hint-key-move').innerHTML = `<kbd>${k('left')}</kbd><kbd>${k('right')}</kbd> 半格移動／微推`;
+  getRequiredEl('hint-key-rot').innerHTML = `<kbd>${k('rotateCW')}</kbd> / <kbd>${k('rotateCCW')}</kbd> 旋轉`;
+  getRequiredEl('hint-key-down').innerHTML = `<kbd>${k('down')}</kbd> 加速`;
+  getRequiredEl('hint-key-drop').innerHTML = `<kbd>${k('hardDrop')}</kbd> 急墜`;
+  getRequiredEl('hint-magic').innerHTML = `<kbd>${k('castLight')}</kbd> 白魔 <kbd>${k('castDark')}</kbd> 黑魔`;
+  const lightSlotKey = btnCastLight.querySelector('.magic-slot-key');
+  const darkSlotKey = btnCastDark.querySelector('.magic-slot-key');
+  if (lightSlotKey) lightSlotKey.textContent = formatKeyCode(currentKeybinds.castLight);
+  if (darkSlotKey) darkSlotKey.textContent = formatKeyCode(currentKeybinds.castDark);
+
+  keybindGrid.innerHTML = '';
+  for (const action of KEYBIND_ORDER) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'keybind-btn' + (listeningAction === action ? ' listening' : '');
+    const keyText = listeningAction === action ? '請按鍵…' : formatKeyCode(currentKeybinds[action]);
+    btn.innerHTML = `<span>${KEYBIND_LABELS[action]}</span><kbd>${escapeHtml(keyText)}</kbd>`;
+    btn.addEventListener('click', () => {
+      listeningAction = listeningAction === action ? null : action;
+      input.setCapturingKeybind(listeningAction !== null);
+      syncKeybindUi();
+    });
+    keybindGrid.appendChild(btn);
+  }
+}
+syncKeybindUi();
+
+window.addEventListener('keydown', (event) => {
+  if (!listeningAction) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.code === 'Escape') {
+    listeningAction = null;
+    input.setCapturingKeybind(false);
+    syncKeybindUi();
+    return;
+  }
+  if (RESERVED_KEY_CODES.has(event.code)) return;
+  currentKeybinds = assignKeybind(currentKeybinds, listeningAction, event.code);
+  saveKeybinds(currentKeybinds);
+  listeningAction = null;
+  input.setCapturingKeybind(false);
+  syncKeybindUi();
+}, true);
+
 for (const slider of [delaySlider, gapSlider]) {
   slider.addEventListener('input', () => {
     syncTiming();
@@ -2737,11 +2881,31 @@ for (const button of paceButtons) {
   button.addEventListener('click', () => choosePace(button.dataset.pace!));
 }
 volumeSlider.addEventListener('input', () => changeVolume(volumeSlider.valueAsNumber));
+bgmVolumeSlider.addEventListener('input', () => {
+  const val = bgmVolumeSlider.valueAsNumber;
+  bgm.setVolume(val);
+  bgm.setEnabled(val > 0);
+  saveSlider(bgmVolumeSlider);
+  syncVolumeControls();
+});
 previewSound.addEventListener('click', () => sound.playLand(false));
 getRequiredEl('reset-preferences').addEventListener('click', () => {
   choosePace('normal');
   chooseCheer(null);
   changeVolume(100);
+  bgmVolumeSlider.value = '45';
+  bgm.setVolume(45);
+  bgm.setEnabled(true);
+  saveSlider(bgmVolumeSlider);
+  touchGesturesEnabled = false;
+  savePreference(STORAGE_GESTURES_KEY, false);
+  syncTouchGestures();
+  currentKeybinds = cloneDefaultKeybinds();
+  saveKeybinds(currentKeybinds);
+  listeningAction = null;
+  input.setCapturingKeybind(false);
+  syncKeybindUi();
+  syncVolumeControls();
 });
 preferences.addEventListener('toggle', () => {
   if (preferences.open) preferences.scrollIntoView({ block: 'nearest' });
@@ -2766,6 +2930,7 @@ btnLowFx.addEventListener('click', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    bgm.setPlaying(false);
     input.clearHeld();
     if (screenState === 'playing' && !mp.isInRoom()) showSoloPause();
   } else if (screenState === 'menu' && !DEBUG_MAGIC) {
@@ -2787,12 +2952,30 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
-// 套用初始設定並顯示主選單
+// 套用初始設定並顯示主選單（若網址帶 ?room=XXXX 則直接開啟多人大廳並預填房號）
 applyLowFx(lowFx);
 syncPreferenceButtons();
-const linkedChallenge = parseChallenge(new URLSearchParams(window.location.search));
+const initialParams = new URLSearchParams(window.location.search);
+const invitedRoomRaw = (initialParams.get('room') ?? '').trim().toUpperCase();
+const invitedRoomCode = /^[A-Z0-9]{4}$/.test(invitedRoomRaw) ? invitedRoomRaw : null;
+const linkedChallenge = invitedRoomCode ? null : parseChallenge(initialParams);
 if (linkedChallenge) applyChallengeConfig(linkedChallenge);
 showMenu();
+if (invitedRoomCode) {
+  showMpLobby();
+  inputRoomCode.value = invitedRoomCode;
+  // 清掉網址列的 room 參數，避免重新整理時重複彈出
+  try {
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('room');
+    window.history.replaceState(null, '', cleanUrl.toString());
+  } catch { /* 忽略不支援 history API 的環境 */ }
+  if (inputNickname.value.trim()) {
+    btnMpJoin.focus();
+  } else {
+    inputNickname.focus();
+  }
+}
 window.setInterval(() => {
   if (screenState === 'menu' && !DEBUG_MAGIC && !document.hidden) updateDailyPanel();
 }, 30_000);
@@ -2866,6 +3049,8 @@ function loop(now: number): void {
     lastMiniDraw = now;
   }
 
+  bgm.setPlaying(screenState === 'playing' && !document.hidden);
+
   if (screenState === 'mp-spectating') {
     // 只播放收到的高塔快照，保留自己的最終成績，不再推進本機物理。
     const snapshot = watched?.motion.sample(now) ?? finishedLocalSnapshot;
@@ -2879,12 +3064,22 @@ function loop(now: number): void {
     }
     syncHud();
     if (mp.isInRoom() && screenState === 'playing') {
-      const snapshot = engine.getSnapshot(1);
-      if (snapshot.status === 'playing') mp.publishSnapshot(snapshot);
+      const meta = engine.getPublishMeta();
+      if (meta.status === 'playing' && mp.shouldPublishSnapshot(meta)) {
+        mp.publishSnapshot(engine.getSnapshot(1));
+      }
     }
     const alpha =
       screenState === 'playing' ? accumulator / FIXED_DT : 1;
-    renderer.render(engine.getSnapshot(alpha), frameDt, { showGuides, lowFx });
+    const renderSnap = engine.getSnapshot(alpha);
+    const isTense =
+      renderSnap.raceHoldSeconds > 0 ||
+      Boolean(renderSnap.active?.crown) ||
+      (renderSnap.mode === 'survival' && renderSnap.lives <= 1) ||
+      (renderSnap.mode === 'puzzle' && renderSnap.puzzleLaserMeters - renderSnap.heightMeters <= 2.5) ||
+      (renderSnap.hazard.phase === 'active' && renderSnap.hazardLevel === 'chaos');
+    bgm.setTense(isTense);
+    renderer.render(renderSnap, frameDt, { showGuides, lowFx });
   } else {
     const shouldDraw = needsIdleRedraw || (!lowFx && now - lastIdleRender >= 85);
     if (shouldDraw) {

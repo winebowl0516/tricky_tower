@@ -68,6 +68,8 @@ export interface RenderOptions {
 export class TowerRenderer {
   skin: Skin = 'classic';
   rivals: { name: string; height: number }[] = [];
+  /** 單人生存／無盡模式的歷史個人最佳高度（公尺），用於繪製幽靈紀錄標線 */
+  personalBestMeters: number | null = null;
   private frameSkin: Skin = 'classic';
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -875,6 +877,36 @@ export class TowerRenderer {
   }
 
   private drawHeightLines(ctx: CanvasRenderingContext2D, snapshot: TowerSnapshot): void {
+    // 歷史個人最佳高度幽靈線（單人生存／無盡模式）
+    if (
+      this.personalBestMeters !== null &&
+      this.personalBestMeters > 0.5 &&
+      (snapshot.mode === 'survival' || snapshot.mode === 'endless')
+    ) {
+      const pbY = -this.personalBestMeters * PIXELS_PER_METER;
+      const beaten = snapshot.bestHeightMeters > this.personalBestMeters;
+      ctx.save();
+      ctx.strokeStyle = beaten ? 'rgba(52, 211, 153, 0.72)' : 'rgba(167, 139, 250, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.moveTo(-PLATFORM_HALF_WIDTH - 108, pbY);
+      ctx.lineTo(PLATFORM_HALF_WIDTH + 108, pbY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = beaten ? '#6ee7b7' : '#ddd6fe';
+      ctx.font = '700 12px "Fredoka", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(
+        beaten ? `✨ 已超越 PB ${this.personalBestMeters.toFixed(1)}m` : `👻 PB ${this.personalBestMeters.toFixed(1)}m`,
+        -PLATFORM_HALF_WIDTH - 112,
+        pbY + 4
+      );
+      ctx.restore();
+    }
+
     // 本局最高紀錄虛線（金色）
     if (snapshot.bestHeightMeters > 0.3) {
       const bestY = -snapshot.bestHeightMeters * PIXELS_PER_METER;
