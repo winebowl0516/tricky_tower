@@ -2121,6 +2121,92 @@ input:focus-visible {
   color: #fef08a !important;
 }
 
+/* 多人房間快捷表情列與飄浮泡泡 */
+.emote-bar {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.emote-bar-compact {
+  margin-top: 0;
+  margin-left: 6px;
+  gap: 4px;
+}
+
+.emote-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.62);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.emote-btn:hover {
+  transform: translateY(-2px) scale(1.08);
+  background: rgba(56, 189, 248, 0.3);
+}
+
+.emote-btn:active {
+  transform: scale(0.92);
+}
+
+.emote-stage {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 45;
+  pointer-events: none;
+}
+
+.emote-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  animation: emoteFloat 2.1s ease-out forwards;
+}
+
+.emote-bubble .emote-icon {
+  font-size: 18px;
+}
+
+@keyframes emoteFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.85);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.95);
+  }
+}
+
 #career-panel {
   margin-top: 16px;
   color: var(--text-muted);

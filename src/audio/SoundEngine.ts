@@ -428,6 +428,35 @@ export class SoundEngine {
     this.tone(ctx, 140, 95, 0.09, 'sine', 0.045);
   }
 
+  /** 連續安全放置里程碑提示音（依段位微微升調） */
+  playStreakChime(tier: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.ready(ctx, 'streak', 0.2)) return;
+    const base = 523.25 * Math.pow(1.06, Math.min(6, Math.max(0, tier - 1)));
+    const now = ctx.currentTime;
+    [base, base * 1.25].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.055;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.055, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(this.out(ctx));
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  /** 多人快捷表情泡泡輕巧啵聲 */
+  playEmotePop(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.ready(ctx, 'emote', 0.18)) return;
+    this.tone(ctx, 420, 680, 0.075, 'sine', 0.05);
+  }
+
   /** 白魔法「岩石」落地重擊鎮壓音效 */
   playRockSlam(): void {
     const ctx = this.ensureContext();

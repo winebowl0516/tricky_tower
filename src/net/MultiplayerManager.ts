@@ -84,6 +84,7 @@ export class MultiplayerManager {
   private pendingFinish?: TowerSnapshot;
   private serverTimeOffset = 0;
   private lastPublishAt = 0;
+  private lastEmoteAt = 0;
   private lastPublishedStatus: string | null = null;
   private lastPublishedLives = -1;
   private lastPublishedRacePhase: 'crown' | 'holding' | null = null;
@@ -455,6 +456,24 @@ export class MultiplayerManager {
       // 忽略單次網路抖動錯誤
     });
     return { targetUid: target.uid, targetName: target.name };
+  }
+
+  /** 在房間內發送快捷表情（1.2 秒節流，寫入個人專屬節點避免累積垃圾資料） */
+  sendEmote(emoji: string): boolean {
+    if (this.reconnecting || !this.currentCode || !this.uid || !this.currentRoom) return false;
+    const now = performance.now();
+    if (now - this.lastEmoteAt < 1200) return false;
+    const clean = emoji.trim().slice(0, 8);
+    if (!clean) return false;
+    this.lastEmoteAt = now;
+    void set(ref(db, `rooms/${this.currentCode}/emotes/${this.uid}`), {
+      emoji: clean,
+      name: this.nickname,
+      t: this.getServerNow(),
+    }).catch(() => {
+      // 忽略單次網路抖動錯誤
+    });
+    return true;
   }
 
   /** 新房間由房主依封頂快照結算。舊房間仍同步寫入勝負與快照。 */

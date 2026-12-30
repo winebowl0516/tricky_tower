@@ -38,6 +38,13 @@
             ".write": "auth != null && root.child('rooms').child($roomCode).child('players').child(auth.uid).exists() && (!data.exists() || root.child('rooms').child($roomCode).child('hostId').val() == auth.uid)"
           }
         },
+        "emotes": {
+          "$uid": {
+            ".read": "auth != null",
+            ".write": "auth != null && auth.uid == $uid && root.child('rooms').child($roomCode).child('players').child(auth.uid).exists()",
+            ".validate": "newData.hasChildren(['emoji', 't']) && newData.child('emoji').isString() && newData.child('emoji').val().length > 0 && newData.child('emoji').val().length <= 8 && newData.child('t').isNumber()"
+          }
+        },
         "winnerId": {
           ".write": "auth != null && !data.exists() && root.child('rooms').child($roomCode).child('status').val() == 'playing'"
         },

@@ -120,12 +120,21 @@
           <span id="watch-stat"></span>
         </div>
         <button id="watch-next" class="icon-btn" type="button" aria-label="下一位玩家">›</button>
+        <div class="emote-bar emote-bar-compact" role="group" aria-label="觀戰快捷表情">
+          <button class="emote-btn" data-emote="👏" type="button" aria-label="拍手">👏</button>
+          <button class="emote-btn" data-emote="😱" type="button" aria-label="驚訝">😱</button>
+          <button class="emote-btn" data-emote="🔥" type="button" aria-label="火熱">🔥</button>
+          <button class="emote-btn" data-emote="😂" type="button" aria-label="大笑">😂</button>
+        </div>
       </nav>
       <div id="achievement-toast" role="status" aria-live="polite" class="hidden"></div>
       <div id="spectate-banner" class="spectate-banner hidden"></div>
 
       <!-- 地圖干擾（天氣事件）預警橫幅 -->
       <div id="hazard-banner" class="hazard-banner hidden" aria-live="polite"></div>
+
+      <!-- 多人房間快捷表情泡泡顯示區 -->
+      <div id="emote-stage" class="emote-stage" aria-live="polite"></div>
 
       <!-- 魔法施放／受擊提示橫幅 -->
       <div id="magic-banner" class="magic-banner hidden" aria-live="polite"></div>
@@ -299,6 +308,15 @@
                 <span id="room-player-count">1 / 4</span>
               </div>
               <ul id="room-player-list" class="player-list"></ul>
+            </div>
+
+            <div class="emote-bar" role="group" aria-label="房間快捷表情">
+              <button class="emote-btn" data-emote="👏" type="button" aria-label="拍手">👏</button>
+              <button class="emote-btn" data-emote="😱" type="button" aria-label="驚訝">😱</button>
+              <button class="emote-btn" data-emote="🔥" type="button" aria-label="火熱">🔥</button>
+              <button class="emote-btn" data-emote="😂" type="button" aria-label="大笑">😂</button>
+              <button class="emote-btn" data-emote="🙏" type="button" aria-label="拜託">🙏</button>
+              <button class="emote-btn" data-emote="👑" type="button" aria-label="皇冠">👑</button>
             </div>
           </div>
 

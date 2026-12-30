@@ -38,6 +38,15 @@ interface Particle {
   color: string;
 }
 
+interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 interface Cloud {
   x: number;
   y: number;
@@ -75,6 +84,7 @@ export class TowerRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private ripples: { x: number; time: number }[] = [];
   private readonly particles: Particle[] = [];
+  private readonly floatingTexts: FloatingText[] = [];
   private readonly clouds: Cloud[];
   private readonly stars: Star[];
 
@@ -137,6 +147,19 @@ export class TowerRenderer {
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  /** 在指定世界座標飄出輕巧連放／提示浮字 */
+  emitFloatingText(x: number, y: number, text: string, color = '#fef08a'): void {
+    this.floatingTexts.push({
+      x,
+      y: y - 16,
+      text,
+      color,
+      life: 0,
+      maxLife: 1.15,
+    });
+    if (this.floatingTexts.length > 8) this.floatingTexts.shift();
   }
 
   /** 在方塊落地處噴出柔和石粉粒子 */
@@ -434,9 +457,10 @@ export class TowerRenderer {
       this.drawFogWorld(ctx, snapshot, effectiveLowFx);
     }
 
-    // 11. 粒子特效
+    // 11. 粒子特效與連放浮字
     if (!ending && !isCompact && this.ripples.length) this.drawRipples(ctx);
     this.drawParticles(ctx);
+    if (!ending && !isCompact) this.drawFloatingTexts(ctx);
 
     ctx.restore();
 
@@ -565,6 +589,16 @@ export class TowerRenderer {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vy += 260 * dt;
+    }
+
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const f = this.floatingTexts[i];
+      f.life += dt;
+      if (f.life >= f.maxLife) {
+        this.floatingTexts.splice(i, 1);
+        continue;
+      }
+      f.y -= 36 * dt;
     }
 
     for (const cloud of this.clouds) {
@@ -864,13 +898,26 @@ export class TowerRenderer {
       const midX = (minLeft + maxRight) / 2;
       const clamped = Math.max(minLeft + 8, Math.min(maxRight - 8, centerOfMassX));
       const ratio = Math.abs(centerOfMassX - midX) / halfSpan;
-      ctx.fillStyle = ratio > 0.72 ? '#f43f5e' : ratio > 0.45 ? '#f59e0b' : '#22c55e';
+      const danger = ratio > 0.72;
+      const pulse = danger ? 0.65 + 0.35 * Math.sin(this.elapsed * 12) : 1;
+      ctx.fillStyle = danger ? '#f43f5e' : ratio > 0.45 ? '#f59e0b' : '#22c55e';
+      ctx.globalAlpha = pulse;
       ctx.beginPath();
       ctx.moveTo(clamped, 14);
-      ctx.lineTo(clamped - 6, 24);
-      ctx.lineTo(clamped + 6, 24);
+      ctx.lineTo(clamped - (danger ? 8 : 6), danger ? 26 : 24);
+      ctx.lineTo(clamped + (danger ? 8 : 6), danger ? 26 : 24);
       ctx.closePath();
       ctx.fill();
+
+      if (danger) {
+        ctx.font = '700 11px "Fredoka", "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#fda4af';
+        const lean = centerOfMassX < midX ? '⚠️ 偏左' : '⚠️ 偏右';
+        ctx.fillText(lean, clamped, 28);
+      }
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();
@@ -1799,6 +1846,31 @@ export class TowerRenderer {
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size * (0.5 + 0.5 * t), 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawFloatingTexts(ctx: CanvasRenderingContext2D): void {
+    if (this.floatingTexts.length === 0) return;
+    ctx.save();
+    ctx.font = '900 16px "Fredoka", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    for (const f of this.floatingTexts) {
+      const progress = f.life / f.maxLife;
+      const alpha = progress < 0.2 ? progress / 0.2 : 1 - (progress - 0.2) / 0.8;
+      const pop = progress < 0.15 ? 0.85 + (progress / 0.15) * 0.25 : 1.05 - progress * 0.05;
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = clamp01(alpha);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, 0, 0);
+      ctx.restore();
     }
     ctx.restore();
   }

@@ -26,6 +26,13 @@ export interface RoomPlayer {
 export type CompactPiece = [number, number, number, number] | [number, number, number, number, number];
 export const COMPACT_CROWN_FLAG = 1 << 5;
 
+/** 透過 Firebase 即時傳遞的房間快捷表情 */
+export interface EmoteEvent {
+  emoji: string;
+  name?: string;
+  t: number;
+}
+
 /** 透過 Firebase 即時傳遞的黑魔法攻擊事件 */
 export interface SpellEvent {
   from: string;
@@ -118,6 +125,7 @@ export interface RoomData {
   players?: Record<string, RoomPlayer>;
   snapshots?: Record<string, CompactSnapshot>;
   spells?: Record<string, SpellEvent>;
+  emotes?: Record<string, EmoteEvent>;
 }
 
 const KIND_LIST: readonly PieceKind[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L', 'cap'];

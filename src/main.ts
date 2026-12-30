@@ -314,6 +314,37 @@ let lowFx = loadPreference(STORAGE_LOWFX_KEY, matchMedia('(prefers-reduced-motio
 let lastNextKind: PieceKind | null = null;
 let needsIdleRedraw = true;
 let brokeRecordThisRound = false;
+let landingStreak = 0;
+const emoteStage = getRequiredEl<HTMLElement>('emote-stage');
+const seenEmoteTs = new Map<string, number>();
+
+function showEmoteBubble(senderName: string, emoji: string): void {
+  const el = document.createElement('div');
+  el.className = 'emote-bubble';
+  el.innerHTML = `<span class="emote-icon">${escapeHtml(emoji)}</span><span>${escapeHtml(senderName)}</span>`;
+  emoteStage.appendChild(el);
+  while (emoteStage.children.length > 4) {
+    emoteStage.firstElementChild?.remove();
+  }
+  window.setTimeout(() => el.remove(), 2150);
+}
+
+function syncRoomEmotes(room: RoomData): void {
+  if (!room.emotes) return;
+  const now = mp.getServerNow();
+  for (const [uid, ev] of Object.entries(room.emotes)) {
+    if (!ev || typeof ev.t !== 'number' || typeof ev.emoji !== 'string') continue;
+    const prev = seenEmoteTs.get(uid) ?? 0;
+    if (ev.t <= prev) continue;
+    seenEmoteTs.set(uid, ev.t);
+    // 僅顯示最近 5 秒內的新鮮表情，避免剛進房時重播舊紀錄
+    if (Math.abs(now - ev.t) <= 5000) {
+      const name = room.players?.[uid]?.name || ev.name || '玩家';
+      showEmoteBubble(name, ev.emoji);
+      sound.playEmotePop();
+    }
+  }
+}
 let cloud: CloudSave | null = null;
 let records = loadRecords();
 let activeDailyDate: string | null = null;
@@ -398,6 +429,7 @@ const engine = new TowerEngine(
     onMove: () => sound.playMove(),
     onRotate: () => sound.playRotate(),
     onLand: ({ x, y, hard, modifier, fallSpeed, tucked, sealed }) => {
+      landingStreak++;
       if (sealed || tucked) sound.playCheer(sealed);
       if (tucked && eligibleForAchievements()) announceAchievements(recordTuck());
       if (modifier === 'rock') {
@@ -409,12 +441,28 @@ const engine = new TowerEngine(
         sound.playLand(hard, fallSpeed === CONTROL.softDropSpeed);
         renderer.emitLandingDust(x, y, fallSpeed);
       }
+      if (landingStreak > 0 && landingStreak % 5 === 0) {
+        const tier = Math.floor(landingStreak / 5);
+        const label =
+          landingStreak >= 20
+            ? `${landingStreak} 連完美 👑`
+            : landingStreak >= 15
+              ? `${landingStreak} 連神手 🔥`
+              : landingStreak >= 10
+                ? `${landingStreak} 連穩 ✨`
+                : `${landingStreak} 連穩！`;
+        const color =
+          landingStreak >= 20 ? '#fde047' : landingStreak >= 15 ? '#fb923c' : landingStreak >= 10 ? '#67e8f9' : '#bbf7d0';
+        renderer.emitFloatingText(x, y - 14, label, color);
+        sound.playStreakChime(tier);
+      }
     },
     onSplash: x => {
       renderer.emitDropSplash(x);
       sound.playDrop();
     },
     onDrop: () => {
+      landingStreak = 0;
       if (engine.getConfig().mode === 'puzzle') {
         puzzleDropNoticeUntil = performance.now() + 1500;
       }
@@ -1817,6 +1865,7 @@ function handleRoomUpdate(room: RoomData | null): void {
   }
 
   clearMpError();
+  syncRoomEmotes(room);
 
   if (room.status === 'waiting') {
     activeRoundId = -1;
@@ -2051,6 +2100,7 @@ function startSoloRound(useNewRandomSeed: boolean): void {
   if (unlimited) engine.grantDebugMagic();
   lastNextKind = null;
   brokeRecordThisRound = false;
+  landingStreak = 0;
   accumulator = 0;
   lastTime = performance.now();
   screenState = 'playing';
@@ -2724,6 +2774,20 @@ onAuthChange((user) => {
     void loadLeaderboardBoard(currentBoard, currentBoardHazard, currentBoardPlatform);
   }
 });
+
+document.querySelectorAll<HTMLButtonElement>('[data-emote]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const emoji = btn.dataset.emote;
+    if (emoji) mp.sendEmote(emoji);
+  });
+});
+
+// 註冊離線 PWA Service Worker（僅於安全環境啟用，失敗靜默忽略）
+if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+  });
+}
 
 btnMpCreate.addEventListener('click', async () => {
   clearMpError();
