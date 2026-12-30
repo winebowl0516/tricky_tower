@@ -85,7 +85,7 @@
 
       <!-- 左下角輕量操作提示與種子／房號資訊 -->
       <aside class="hud-bottom-left">
-        <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序">
+        <div class="seed-pill" title="相同的種子會產生完全相同的方塊順序與隨機地形">
           <span id="hud-mode-badge" class="mode-tag">🏁 競速 15m</span>
           <span id="hud-seed-label">種子</span>
           <code id="hud-seed">------</code>
@@ -386,7 +386,7 @@
           </div>
 
           <div id="overlay-seed-row" class="overlay-seed-row">
-            <label for="input-seed">方塊種子（選填）</label>
+            <label for="input-seed">種子碼（方塊／地形）</label>
             <input id="input-seed" type="text" maxlength="16" placeholder="使用預覽種子" autocomplete="off" spellcheck="false" />
             <button id="btn-roll-seed" class="seed-roll" type="button" aria-label="重抽預覽種子" title="重抽預覽種子">🎲</button>
           </div>
