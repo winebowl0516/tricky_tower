@@ -5,6 +5,7 @@ const bundled = es.buildSync({
   stdin: {
     contents: [
       "export * from './src/core/constants';",
+      "export * from './src/core/rng';",
       "export * from './src/core/challenge';",
       "export * from './src/core/TowerEngine';",
       "export * from './src/input/keybinds';",
@@ -180,6 +181,22 @@ const api = mod.exports;
   assert.equal(api.formatKeyCode('ArrowUp'), '↑');
   assert.equal(api.formatKeyCode('KeyE'), 'E');
   assert.equal(api.formatKeyCode('Space'), 'Space');
+}
+
+// 7. 彩蛋單一方塊種子測試（全 I 長條等）
+{
+  assert.equal(api.isFunSeed('ALLI'), true);
+  assert.equal(api.isFunSeed('long'), true);
+  assert.equal(api.isFunSeed('ABC123'), false);
+
+  const bagI = new api.PieceBag('ALLI');
+  for (let i = 0; i < 20; i++) {
+    assert.equal(bagI.draw(), 'I', 'ALLI 種子每塊都必須是長條 I');
+  }
+  const bagO = new api.PieceBag('CUBE');
+  for (let i = 0; i < 10; i++) {
+    assert.equal(bagO.draw(), 'O', 'CUBE 種子每塊都必須是正方塊 O');
+  }
 }
 
 console.log('CORE_LOGIC_OK');

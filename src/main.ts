@@ -23,7 +23,7 @@ import {
   resolvePlatformChoice,
   RULES,
 } from './core/constants';
-import { createRandomSeed } from './core/rng';
+import { createRandomSeed, isFunSeed } from './core/rng';
 import { TowerEngine } from './core/TowerEngine';
 import type {
   GameMode,
@@ -388,6 +388,7 @@ function announceAchievements(names: string[]): void {
 function eligibleForAchievements(): boolean {
   const room = mp.getCurrentRoom();
   if (DEBUG_MAGIC) return false;
+  if (isFunSeed(engine.getSnapshot(1).seed)) return false;
   return room ? (room.initialPlayers ?? Object.keys(room.players ?? {}).length) >= 2 : !engine.getConfig().magicEnabled;
 }
 
@@ -409,9 +410,11 @@ const engine = new TowerEngine(
         renderer.emitLandingDust(x, y, fallSpeed);
       }
     },
-    onSplash: x => renderer.emitDropSplash(x),
-    onDrop: () => {
+    onSplash: x => {
+      renderer.emitDropSplash(x);
       sound.playDrop();
+    },
+    onDrop: () => {
       if (engine.getConfig().mode === 'puzzle') {
         puzzleDropNoticeUntil = performance.now() + 1500;
       }
@@ -419,7 +422,7 @@ const engine = new TowerEngine(
     onNewBest: (heightMeters) => {
       if (!mp.isInRoom()) {
         const cfg = engine.getConfig();
-        if (cfg.magicEnabled) return;
+        if (cfg.magicEnabled || isFunSeed(engine.getSnapshot(1).seed)) return;
         if (cfg.mode === 'endless' && heightMeters > records.endlessBestMeters) {
           records.endlessBestMeters = heightMeters;
           brokeRecordThisRound = true;
@@ -1388,8 +1391,8 @@ function getSubmittableScore(
   value: number;
   seed: string;
 } | null {
-  // 未開啟魔法的成績皆可依「模式 × 干擾強度 × 實際底座」計入全球排行榜
-  if (snap.magic.enabled) return null;
+  // 未開啟魔法且非彩蛋種子的成績皆可依「模式 × 干擾強度 × 實際底座」計入全球排行榜
+  if (snap.magic.enabled || isFunSeed(snap.seed)) return null;
 
   if (snap.mode === 'race' && status === 'won') {
     return {
@@ -1514,7 +1517,8 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   }
 
   // 單人模式結算
-  if (!snap.magic.enabled) {
+  const unrankedSolo = snap.magic.enabled || isFunSeed(snap.seed);
+  if (!unrankedSolo) {
     countSolo(snap.mode);
     announceAchievements(recordPerformance(snap));
   }
@@ -1526,14 +1530,14 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   if (status === 'won' && snap.mode === 'race') {
     const key = String(snap.raceTargetMeters);
     const prev = records.raceBestSeconds[key];
-    if (!snap.magic.enabled && (prev === undefined || snap.elapsedSeconds < prev)) {
+    if (!unrankedSolo && (prev === undefined || snap.elapsedSeconds < prev)) {
       records.raceBestSeconds[key] = snap.elapsedSeconds;
       saveRecords(records);
       isNewRecord = true;
     }
     sound.playVictory();
   } else if (status === 'lost' && snap.mode === 'survival') {
-    if (!snap.magic.enabled && snap.bestHeightMeters > records.survivalBestMeters) {
+    if (!unrankedSolo && snap.bestHeightMeters > records.survivalBestMeters) {
       records.survivalBestMeters = snap.bestHeightMeters;
       brokeRecordThisRound = true;
       saveRecords(records);
@@ -1541,7 +1545,7 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
     isNewRecord = brokeRecordThisRound && snap.bestHeightMeters > 0;
     sound.playGameOver();
   } else if (status === 'lost' && snap.mode === 'puzzle') {
-    if (!snap.magic.enabled && snap.puzzleScore > records.puzzleBestBlocks) {
+    if (!unrankedSolo && snap.puzzleScore > records.puzzleBestBlocks) {
       records.puzzleBestBlocks = snap.puzzleScore;
       saveRecords(records);
       isNewRecord = true;
@@ -1587,6 +1591,9 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
         resultLbNote.classList.remove('hidden');
       }
     });
+  } else if (isFunSeed(snap.seed) && snap.mode !== 'endless') {
+    resultLbNote.textContent = '🎉 本局使用彩蛋種子（不計入全球排行榜）';
+    resultLbNote.classList.remove('hidden');
   } else if (snap.magic.enabled && snap.mode !== 'endless') {
     resultLbNote.textContent = '本局已開啟魔法（不計入全球排行榜）';
     resultLbNote.classList.remove('hidden');

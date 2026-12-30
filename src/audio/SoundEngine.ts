@@ -72,7 +72,6 @@ export class SoundEngine {
       this.calls.set('cheer', load(new URL('./hoo-chee.wav', import.meta.url)));
       this.calls.set('mage', load(new URL('./mage.wav', import.meta.url)));
       this.calls.set('fae', load(new URL('./fae.wav', import.meta.url)));
-      this.calls.set('fall', load(new URL('./woo-wa.wav', import.meta.url)));
       this.calls.set('cast', load(new URL('./hey-shoo.wav', import.meta.url)));
     }
     if (this.ctx.state === 'suspended') {
@@ -145,11 +144,80 @@ export class SoundEngine {
     this.tone(ctx, 615 * pitch, 450, 0.04, 'sine', 0.018 + weight * 0.016);
   }
 
+  /** 清脆自然的「噗通！」水花落水聲（入水泡泡回彈＋清脆水花噴濺＋尾韻小水珠） */
   playDrop(): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.ready(ctx, 'drop', 0.18)) return;
-    this.playCall('fall', 0.92, 0.27, 0.02);
-    this.tone(ctx, 290, 135, 0.22, 'sine', 0.08);
+    if (!ctx || !this.ready(ctx, 'drop', 0.14)) return;
+    const now = ctx.currentTime;
+    const pitch = 0.93 + Math.random() * 0.14;
+
+    // 1. 入水瞬間「噗」的低頻水窩下壓
+    const dipOsc = ctx.createOscillator();
+    const dipGain = ctx.createGain();
+    dipOsc.type = 'sine';
+    dipOsc.frequency.setValueAtTime(245 * pitch, now);
+    dipOsc.frequency.exponentialRampToValueAtTime(138 * pitch, now + 0.048);
+    dipGain.gain.setValueAtTime(0.0001, now);
+    dipGain.gain.linearRampToValueAtTime(0.11, now + 0.008);
+    dipGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    dipOsc.connect(dipGain);
+    dipGain.connect(this.out(ctx));
+    dipOsc.start(now);
+    dipOsc.stop(now + 0.06);
+
+    // 2. 水泡彈起「通！」（經典清脆落水音核心）
+    const plopStart = now + 0.032;
+    const plopOsc = ctx.createOscillator();
+    const plopGain = ctx.createGain();
+    plopOsc.type = 'sine';
+    plopOsc.frequency.setValueAtTime(185 * pitch, plopStart);
+    plopOsc.frequency.exponentialRampToValueAtTime(560 * pitch, plopStart + 0.095);
+    plopGain.gain.setValueAtTime(0.0001, plopStart);
+    plopGain.gain.linearRampToValueAtTime(0.125, plopStart + 0.012);
+    plopGain.gain.exponentialRampToValueAtTime(0.0001, plopStart + 0.11);
+    plopOsc.connect(plopGain);
+    plopGain.connect(this.out(ctx));
+    plopOsc.start(plopStart);
+    plopOsc.stop(plopStart + 0.12);
+
+    // 3. 清脆水花噴濺（帶通濾波白噪音）
+    const splashDur = 0.2;
+    const bufLen = Math.floor(ctx.sampleRate * splashDur);
+    const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 1.8);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(1550 * pitch, now);
+    filter.frequency.exponentialRampToValueAtTime(620 * pitch, now + splashDur);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.14, now + 0.014);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + splashDur);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.out(ctx));
+    noise.start(now);
+
+    // 4. 尾韻小水珠（輕巧點綴）
+    const bubStart = now + 0.078;
+    const bubOsc = ctx.createOscillator();
+    const bubGain = ctx.createGain();
+    bubOsc.type = 'sine';
+    bubOsc.frequency.setValueAtTime(430 * pitch, bubStart);
+    bubOsc.frequency.exponentialRampToValueAtTime(780 * pitch, bubStart + 0.06);
+    bubGain.gain.setValueAtTime(0.0001, bubStart);
+    bubGain.gain.linearRampToValueAtTime(0.048, bubStart + 0.008);
+    bubGain.gain.exponentialRampToValueAtTime(0.0001, bubStart + 0.068);
+    bubOsc.connect(bubGain);
+    bubGain.connect(this.out(ctx));
+    bubOsc.start(bubStart);
+    bubOsc.stop(bubStart + 0.075);
   }
 
   playNewBest(): void {

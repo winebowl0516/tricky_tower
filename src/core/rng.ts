@@ -2,6 +2,25 @@ import type { PieceKind } from './types';
 
 const ALL_KINDS: readonly PieceKind[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
 
+/** 趣味彩蛋種子（整局只出指定單一方塊，不計入全球排行榜與成就） */
+const FUN_SEED_KINDS: Readonly<Record<string, PieceKind>> = {
+  ALLI: 'I',
+  LONG: 'I',
+  IIII: 'I',
+  ALLO: 'O',
+  CUBE: 'O',
+  ALLT: 'T',
+};
+
+export function getFunSeedPiece(seed: string): PieceKind | null {
+  const key = seed.trim().toUpperCase();
+  return FUN_SEED_KINDS[key] ?? null;
+}
+
+export function isFunSeed(seed: string): boolean {
+  return getFunSeedPiece(seed) !== null;
+}
+
 /** 將任意字串雜湊為 32 位元無號整數（FNV-1a） */
 export function hashSeed(seed: string): number {
   let h = 2166136261 >>> 0;
@@ -42,17 +61,20 @@ export class SeededRng {
   }
 }
 
-/** 經典 7-Bag 方塊生成器，避免連續抽到太多重複或完全抽不到特定方塊 */
+/** 經典 7-Bag 方塊生成器，避免連續抽到太多重複或完全抽不到特定方塊（亦支援彩蛋單一方塊種子） */
 export class PieceBag {
   private readonly rng: SeededRng;
+  private readonly fixedKind: PieceKind | null;
   private queue: PieceKind[] = [];
 
   constructor(seed: string) {
     this.rng = new SeededRng(seed);
+    this.fixedKind = getFunSeedPiece(seed);
     this.refill();
   }
 
   peek(): PieceKind {
+    if (this.fixedKind) return this.fixedKind;
     if (this.queue.length === 0) {
       this.refill();
     }
@@ -60,6 +82,7 @@ export class PieceBag {
   }
 
   draw(): PieceKind {
+    if (this.fixedKind) return this.fixedKind;
     if (this.queue.length === 0) {
       this.refill();
     }
@@ -71,6 +94,7 @@ export class PieceBag {
   }
 
   private refill(): void {
+    if (this.fixedKind) return;
     const bag = [...ALL_KINDS];
     // Fisher-Yates 洗牌演算法
     for (let i = bag.length - 1; i > 0; i--) {
