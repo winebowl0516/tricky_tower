@@ -8,6 +8,10 @@ export interface ChallengeConfig {
   raceTargetMeters: number;
   hazardLevel: HazardLevel;
   platformType: PlatformType;
+  /** 發起人在該局的成績（競速：秒數；生存／無盡：高度公尺；益智：方塊數） */
+  score?: number;
+  /** 發起人名稱（選填） */
+  challenger?: string;
 }
 
 const MODES = ['race', 'survival', 'puzzle', 'endless'] as const;
@@ -41,7 +45,7 @@ export function getDailyChallenge(now = new Date()): { date: string; config: Cha
 }
 
 export function challengeParams(config: ChallengeConfig): URLSearchParams {
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     challenge: '1',
     seed: config.seed,
     mode: config.mode,
@@ -49,6 +53,15 @@ export function challengeParams(config: ChallengeConfig): URLSearchParams {
     hazard: config.hazardLevel,
     platform: config.platformType,
   });
+  if (typeof config.score === 'number' && Number.isFinite(config.score) && config.score > 0) {
+    const rounded = config.mode === 'puzzle'
+      ? Math.round(config.score)
+      : Math.round(config.score * 100) / 100;
+    params.set('score', String(rounded));
+  }
+  const by = config.challenger?.trim().slice(0, 16);
+  if (by) params.set('by', by);
+  return params;
 }
 
 export function parseChallenge(params: URLSearchParams): ChallengeConfig | null {
@@ -59,5 +72,19 @@ export function parseChallenge(params: URLSearchParams): ChallengeConfig | null 
   const hazardLevel = HAZARDS.find(value => value === params.get('hazard'));
   const platformType = PLATFORMS.find(value => value === params.get('platform'));
   if (!seed || !mode || !raceTargetMeters || !hazardLevel || !platformType) return null;
-  return { seed, mode, raceTargetMeters, hazardLevel: mode === 'puzzle' ? 'off' : hazardLevel, platformType };
+  const rawScore = params.get('score');
+  const parsedScore = rawScore !== null ? Number(rawScore) : NaN;
+  const score = Number.isFinite(parsedScore) && parsedScore > 0 && parsedScore <= 100000
+    ? parsedScore
+    : undefined;
+  const challenger = params.get('by')?.trim().slice(0, 16) || undefined;
+  return {
+    seed,
+    mode,
+    raceTargetMeters,
+    hazardLevel: mode === 'puzzle' ? 'off' : hazardLevel,
+    platformType,
+    ...(score !== undefined ? { score } : {}),
+    ...(challenger ? { challenger } : {}),
+  };
 }

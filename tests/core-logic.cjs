@@ -53,6 +53,21 @@ const api = mod.exports;
   const parsed = api.parseChallenge(params);
   assert.deepEqual(parsed, d1.config, 'challengeParams 與 parseChallenge 往返應完全一致');
 
+  const speedCfg = {
+    seed: 'AC2K',
+    mode: 'race',
+    raceTargetMeters: 15,
+    hazardLevel: 'normal',
+    platformType: 'normal',
+    score: 24.85,
+    challenger: '高塔大師',
+  };
+  assert.deepEqual(
+    api.parseChallenge(api.challengeParams(speedCfg)),
+    speedCfg,
+    '帶速度成績與發起人名稱的挑戰連結往返應完全一致'
+  );
+
   const puzzleParams = api.challengeParams({
     seed: 'PUZ123',
     mode: 'puzzle',

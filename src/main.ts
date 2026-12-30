@@ -630,12 +630,21 @@ function getModeBadgeText(mode: GameMode, target: number): string {
   return '♾️ 無盡';
 }
 
+let activeChallengeTarget: ChallengeConfig | null = null;
+
+function formatChallengeScore(mode: GameMode, score: number): string {
+  if (mode === 'race') return formatTime(score);
+  if (mode === 'puzzle') return `${Math.round(score)} 塊`;
+  return `${score.toFixed(1)}m`;
+}
+
 function applyChallengeConfig(config: ChallengeConfig): void {
   selectedMode = config.mode;
   selectedRaceTarget = config.raceTargetMeters;
   selectedHazard = config.hazardLevel;
   selectedPlatform = config.platformType;
   inputSeed.value = config.seed;
+  activeChallengeTarget = config.score !== undefined ? config : null;
 }
 
 function getDailyBest(date: string): number | null {
@@ -771,6 +780,18 @@ function updateModeSelectorUi(): void {
         ? `🏆 歷史最高：${records.endlessBestMeters.toFixed(1)}m`
         : '歷史最高：尚無紀錄';
     overlayDesc.textContent = '自由練習模式！沒有失敗限制，適合熟悉半格微調、塞方塊與重心平衡。';
+  }
+  if (screenState === 'menu' && activeChallengeTarget?.score !== undefined) {
+    const matchesCurrent =
+      normalizeSeed(inputSeed.value) === activeChallengeTarget.seed &&
+      selectedMode === activeChallengeTarget.mode &&
+      selectedPlatform === activeChallengeTarget.platformType &&
+      (selectedMode !== 'race' || selectedRaceTarget === activeChallengeTarget.raceTargetMeters);
+    if (matchesCurrent) {
+      const who = activeChallengeTarget.challenger ? `來自 ${activeChallengeTarget.challenger} 的` : '好友';
+      const targetText = formatChallengeScore(activeChallengeTarget.mode, activeChallengeTarget.score);
+      modeRecord.textContent = `🔥 ${who}速度挑戰 · 目標超越 ${targetText}`;
+    }
   }
 }
 
@@ -1568,6 +1589,47 @@ function handleLocalRoundEnd(status: 'won' | 'lost' | 'finished', snap: TowerSna
   btnShare.classList.toggle('hidden', snap.magic.enabled);
   resultNewRecord.classList.toggle('hidden', !isNewRecord);
   if (!snap.magic.enabled) updateDailyResult(snap);
+
+  // 若為好友速度挑戰，顯示與發起人成績的勝負對決
+  if (
+    activeChallengeTarget?.score !== undefined &&
+    snap.seed === activeChallengeTarget.seed &&
+    snap.mode === activeChallengeTarget.mode &&
+    snap.platformType === activeChallengeTarget.platformType &&
+    (snap.mode !== 'race' || snap.raceTargetMeters === activeChallengeTarget.raceTargetMeters)
+  ) {
+    const targetScore = activeChallengeTarget.score;
+    const who = activeChallengeTarget.challenger || '發起人';
+    let vsText = '';
+    if (snap.mode === 'race') {
+      if (status === 'won') {
+        const diff = targetScore - snap.elapsedSeconds;
+        vsText = diff > 0.01
+          ? `🏆 挑戰成功！你比 ${who}（${formatTime(targetScore)}）快了 ${diff.toFixed(1)} 秒！`
+          : diff < -0.01
+            ? `🔥 差一點！比 ${who}（${formatTime(targetScore)}）慢了 ${Math.abs(diff).toFixed(1)} 秒`
+            : `🤝 與 ${who}（${formatTime(targetScore)}）完全平手！`;
+      } else {
+        vsText = `🎯 挑戰目標：在 ${formatTime(targetScore)} 內通關（${who}）`;
+      }
+    } else if (snap.mode === 'puzzle') {
+      const diff = snap.puzzleScore - Math.round(targetScore);
+      vsText = diff > 0
+        ? `🏆 挑戰成功！你比 ${who}（${Math.round(targetScore)} 塊）多塞了 ${diff} 塊！`
+        : diff < 0
+          ? `🔥 差一點！離 ${who}（${Math.round(targetScore)} 塊）還差 ${Math.abs(diff)} 塊`
+          : `🤝 與 ${who}（${Math.round(targetScore)} 塊）平手！`;
+    } else {
+      const diff = snap.bestHeightMeters - targetScore;
+      vsText = diff > 0.05
+        ? `🏆 挑戰成功！你比 ${who}（${targetScore.toFixed(1)}m）高了 ${diff.toFixed(1)}m！`
+        : diff < -0.05
+          ? `🔥 差一點！離 ${who}（${targetScore.toFixed(1)}m）還差 ${Math.abs(diff).toFixed(1)}m`
+          : `🤝 與 ${who}（${targetScore.toFixed(1)}m）平手！`;
+    }
+    dailyResult.textContent = vsText;
+    dailyResult.classList.remove('hidden');
+  }
 
   if (scorePayload) {
     void submitScore(
@@ -2469,6 +2531,20 @@ inputSeed.addEventListener('keydown', (event) => {
 btnShare.addEventListener('click', async () => {
   if (screenState !== 'paused' && screenState !== 'result') return;
   const config = engine.getConfig();
+  const snap = engine.getSnapshot(1);
+  const challenger = (authName.textContent?.trim() && !authUser.classList.contains('hidden'))
+    ? authName.textContent.trim().slice(0, 16)
+    : (inputNickname.value.trim() || loadNickname()).slice(0, 16);
+
+  let shareScore: number | undefined;
+  if (screenState === 'result') {
+    if (config.mode === 'race' && snap.status === 'won') shareScore = snap.elapsedSeconds;
+    else if (config.mode === 'puzzle' && snap.puzzleScore > 0) shareScore = snap.puzzleScore;
+    else if ((config.mode === 'survival' || config.mode === 'endless') && snap.bestHeightMeters > 0) {
+      shareScore = snap.bestHeightMeters;
+    }
+  }
+
   const url = new URL(window.location.href);
   url.hash = '';
   url.search = challengeParams({
@@ -2477,14 +2553,36 @@ btnShare.addEventListener('click', async () => {
     raceTargetMeters: config.raceTargetMeters,
     hazardLevel: config.hazardLevel,
     platformType: config.platformType,
+    ...(shareScore !== undefined ? { score: shareScore } : {}),
+    ...(challenger ? { challenger } : {}),
   }).toString();
+
+  const modeTitle =
+    config.mode === 'race'
+      ? `競速 ${config.raceTargetMeters}m`
+      : config.mode === 'survival'
+        ? '生存'
+        : config.mode === 'puzzle'
+          ? '益智'
+          : '無盡';
+  const shareText =
+    shareScore !== undefined
+      ? config.mode === 'race'
+        ? `🏁 我在奇巧高塔「${modeTitle}」只花了 ${formatTime(shareScore)}！點連結用同一組方塊挑戰我的速度：\n${url.href}`
+        : `🏗️ 我在奇巧高塔「${modeTitle}」達成 ${formatChallengeScore(config.mode, shareScore)}（用時 ${formatTime(snap.elapsedSeconds)}）！點連結用同一組方塊來挑戰我：\n${url.href}`
+      : `🏗️ 來挑戰我在奇巧高塔「${modeTitle}」的這一局（種子 ${engine.getSeed()}）：\n${url.href}`;
+
   shareLink.value = url.href;
   sharePanel.classList.remove('hidden');
   shareStatus.textContent = '可手動複製連結';
   sharePanel.scrollIntoView({ block: 'nearest' });
   try {
-    await navigator.clipboard.writeText(url.href);
-    if (shareLink.value === url.href) shareStatus.textContent = '已複製挑戰連結';
+    await navigator.clipboard.writeText(shareText);
+    if (shareLink.value === url.href) {
+      shareStatus.textContent = shareScore !== undefined
+        ? '✅ 已複製本局速度戰績與挑戰連結！'
+        : '✅ 已複製挑戰連結！';
+    }
   } catch {
     if (shareLink.value === url.href) {
       shareLink.focus();
